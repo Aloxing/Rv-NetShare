@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   Check,
+  Copy,
   FolderOpen,
   FolderPlus,
   Inbox,
@@ -29,6 +30,7 @@ import {
   fastStart,
   fastStatus,
   fastStop,
+  openPath,
   pushToast,
   useAppState,
 } from '../composables/useAppState';
@@ -222,6 +224,23 @@ function formatSpeed(bps: number) {
   return formatBytes(bps) + '/s';
 }
 
+async function copyPath(path: string) {
+  try {
+    await navigator.clipboard.writeText(path);
+    pushToast('success', '路径已复制');
+  } catch (err) {
+    pushToast('error', '复制失败：' + err);
+  }
+}
+
+async function openLocation(path: string) {
+  try {
+    await openPath(path);
+  } catch (err) {
+    pushToast('error', '无法打开位置：' + err);
+  }
+}
+
 async function onStart() {
   if (starting.value) return;
   starting.value = true;
@@ -402,6 +421,17 @@ async function clearReceived() {
   }
 }
 
+async function deleteReceivedItem(_kind: 'file' | 'folder', path: string) {
+  if (!confirm('确定删除该接收项？此操作会删除磁盘文件。')) return;
+  try {
+    await fastDeleteReceived([path]);
+    await refreshReceived();
+    pushToast('success', '已删除');
+  } catch (err) {
+    pushToast('error', String(err));
+  }
+}
+
 function isSentSelected(id: string) {
   return selectedSent.value.includes(id);
 }
@@ -417,6 +447,12 @@ function deleteSelectedSent() {
   if (!confirm('确定删除选中的发送记录？')) return;
   sentHistory.value = sentHistory.value.filter((item) => !selectedSent.value.includes(item.id));
   selectedSent.value = [];
+  void persistSentHistory();
+}
+
+function deleteSentItem(id: string) {
+  sentHistory.value = sentHistory.value.filter((item) => item.id !== id);
+  selectedSent.value = selectedSent.value.filter((item) => item !== id);
   void persistSentHistory();
 }
 
@@ -590,7 +626,7 @@ onBeforeUnmount(() => {
               <div
                 v-for="folder in receivedFoldersPage"
                 :key="folder.directory"
-                class="flex min-h-[76px] min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-2.5 transition duration-150 hover:-translate-y-0.5 hover:border-[var(--color-icon-warning)] hover:shadow-[var(--shadow-popup)]"
+                class="group flex min-h-[92px] min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-2.5 transition duration-150 hover:-translate-y-0.5 hover:border-[var(--color-icon-warning)] hover:shadow-[var(--shadow-popup)]"
               >
                 <div class="flex items-center gap-2">
                   <button
@@ -610,6 +646,17 @@ onBeforeUnmount(() => {
                   <span class="shrink-0 rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[9.5px] text-[var(--color-text-subtle)]">{{ folder.count }} 个文件</span>
                 </div>
                 <div class="truncate font-mono text-[10px] text-[var(--color-text-subtle)]" :title="folder.directory">{{ folder.directory }}</div>
+                <div class="flex items-center justify-end gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]" title="复制目录" @click="copyPath(folder.directory)">
+                    <Copy :size="11" />
+                  </button>
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]" title="打开目录" @click="openLocation(folder.directory)">
+                    <FolderOpen :size="11" />
+                  </button>
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]" title="删除" @click="deleteReceivedItem('folder', folder.directory)">
+                    <Trash2 :size="11" />
+                  </button>
+                </div>
               </div>
             </div>
             <div class="mt-2 flex items-center justify-between text-[11px] text-[var(--color-text-muted)]">
@@ -628,7 +675,7 @@ onBeforeUnmount(() => {
               <div
                 v-for="file in receivedCardsPage"
                 :key="file.id"
-                class="flex min-h-[76px] min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-2.5 transition duration-150 hover:-translate-y-0.5 hover:border-[var(--color-icon-accent)] hover:shadow-[var(--shadow-popup)]"
+                class="group flex min-h-[92px] min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-2.5 transition duration-150 hover:-translate-y-0.5 hover:border-[var(--color-icon-accent)] hover:shadow-[var(--shadow-popup)]"
               >
                 <div class="flex items-center gap-2">
                   <button
@@ -647,6 +694,17 @@ onBeforeUnmount(() => {
                   <span class="min-w-0 flex-1 truncate text-[11px] font-medium" :title="fileName(file.path)">{{ fileName(file.path) }}</span>
                 </div>
                 <div class="truncate font-mono text-[10px] text-[var(--color-text-subtle)]" :title="file.path">{{ file.path }}</div>
+                <div class="flex items-center justify-end gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]" title="复制路径" @click="copyPath(file.path)">
+                    <Copy :size="11" />
+                  </button>
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]" title="打开位置" @click="openLocation(file.path)">
+                    <FolderOpen :size="11" />
+                  </button>
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]" title="删除" @click="deleteReceivedItem('file', file.path)">
+                    <Trash2 :size="11" />
+                  </button>
+                </div>
               </div>
             </div>
             <div class="mt-2 flex items-center justify-between text-[11px] text-[var(--color-text-muted)]">
@@ -901,7 +959,7 @@ onBeforeUnmount(() => {
               <div
                 v-for="item in sentFoldersPage"
                 :key="item.id"
-                class="flex min-h-[92px] min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-2.5 transition duration-150 hover:-translate-y-0.5 hover:border-[var(--color-icon-warning)] hover:shadow-[var(--shadow-popup)]"
+                class="group flex min-h-[92px] min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-2.5 transition duration-150 hover:-translate-y-0.5 hover:border-[var(--color-icon-warning)] hover:shadow-[var(--shadow-popup)]"
               >
                 <div class="flex items-center gap-2">
                   <button
@@ -930,6 +988,17 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
                 <div class="truncate font-mono text-[10px] text-[var(--color-text-subtle)]" :title="item.path">{{ item.path }}</div>
+                <div class="flex items-center justify-end gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]" title="复制路径" @click="copyPath(item.path)">
+                    <Copy :size="11" />
+                  </button>
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]" title="打开位置" @click="openLocation(item.path)">
+                    <FolderOpen :size="11" />
+                  </button>
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]" title="删除" @click="deleteSentItem(item.id)">
+                    <Trash2 :size="11" />
+                  </button>
+                </div>
               </div>
             </div>
             <div class="mt-2 flex items-center justify-between text-[11px] text-[var(--color-text-muted)]">
@@ -947,7 +1016,7 @@ onBeforeUnmount(() => {
               <div
                 v-for="item in sentFilesPage"
                 :key="item.id"
-                class="flex min-h-[92px] min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-2.5 transition duration-150 hover:-translate-y-0.5 hover:border-[var(--color-icon-accent)] hover:shadow-[var(--shadow-popup)]"
+                class="group flex min-h-[92px] min-w-0 flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-2.5 transition duration-150 hover:-translate-y-0.5 hover:border-[var(--color-icon-accent)] hover:shadow-[var(--shadow-popup)]"
               >
                 <div class="flex items-center gap-2">
                   <button
@@ -976,6 +1045,17 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
                 <div class="truncate font-mono text-[10px] text-[var(--color-text-subtle)]" :title="item.path">{{ item.path }}</div>
+                <div class="flex items-center justify-end gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]" title="复制路径" @click="copyPath(item.path)">
+                    <Copy :size="11" />
+                  </button>
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]" title="打开位置" @click="openLocation(item.path)">
+                    <FolderOpen :size="11" />
+                  </button>
+                  <button class="flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]" title="删除" @click="deleteSentItem(item.id)">
+                    <Trash2 :size="11" />
+                  </button>
+                </div>
               </div>
             </div>
             <div class="mt-2 flex items-center justify-between text-[11px] text-[var(--color-text-muted)]">

@@ -31,6 +31,7 @@ onBeforeUnmount(() => {
 function minimize() { void appWindow.minimize(); }
 function toggleMaximize() { void appWindow.toggleMaximize(); }
 function closeWindow() { void appWindow.close(); }
+function startDrag() { void appWindow.startDragging(); }
 </script>
 
 <template>
@@ -38,7 +39,7 @@ function closeWindow() { void appWindow.close(); }
     class="relative flex h-14 shrink-0 select-none items-center justify-between border-b border-[var(--color-border-soft)] bg-[var(--color-bg-elevated)] pl-5 pr-0"
     @dblclick="toggleMaximize"
   >
-    <div data-tauri-drag-region class="absolute inset-0 z-0"></div>
+    <div class="absolute inset-0 z-0" @mousedown.left.prevent="startDrag"></div>
 
     <div class="relative z-10 flex items-center gap-4">
       <div class="flex items-center gap-3">
