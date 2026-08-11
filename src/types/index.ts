@@ -48,18 +48,62 @@ export interface InitialState {
   hostname: string;
   port: number;
   save_dir: string;
+  base_dir: string;
   shares: ShareSession[];
   sites: SiteSession[];
   receivers: ReceiveSession[];
   receive_dir: string;
   share_port: number | null;
   site_port: number | null;
+  fast_port: number | null;
   ngrok_authtoken: string | null;
   receive_common_password: string | null;
   history: AccessRecord[];
 }
 
-export type Tab = 'shares' | 'sites' | 'receive' | 'history' | 'settings';
+export type Tab = 'shares' | 'sites' | 'receive' | 'fast' | 'history' | 'settings';
+
+export interface FastPeer {
+  name: string;
+  address: string;
+}
+
+export interface FastProgressEvent {
+  transfer_id: string;
+  phase: string;
+  file: string;
+  sent_bytes: number;
+  total_bytes: number;
+  file_sent_bytes: number;
+  file_total_bytes: number;
+  source_kind: string;
+  speed_bps: number;
+}
+
+export interface FastReceivedEvent {
+  transfer_id: string;
+  sender: string;
+  files: string[];
+  directory: string;
+  folder: boolean;
+}
+
+export interface FastReceivedFile {
+  path: string;
+  directory: string;
+  root: string;
+  relative_path: string;
+  size: number;
+  source_kind: string;
+}
+
+export interface FastSentRecord {
+  id: string;
+  kind: 'file' | 'folder';
+  path: string;
+  time: number;
+  status: 'sending' | 'success' | 'failed';
+}
 
 // Result of Tauri's drag-drop event when enabled. On Linux/Windows the
 // dropped File objects expose a path property pointing at the real path.

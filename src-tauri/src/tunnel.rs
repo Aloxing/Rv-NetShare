@@ -1,6 +1,7 @@
 //! ngrok tunnel worker for exposing shares and sites to the public internet.
 
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -92,7 +93,7 @@ impl TunnelManager {
             .send(make(reply_tx))
             .map_err(|_| "内网穿透服务未启动".to_string())?;
         reply_rx
-            .recv_timeout(Duration::from_secs(60))
+            .recv_timeout(Duration::from_secs(120))
             .map_err(|_| "ngrok 连接超时".to_string())
     }
 }
@@ -109,6 +110,9 @@ impl Drop for TunnelManager {
 }
 
 fn run_worker(receiver: Receiver<TunnelCommand>) {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
     let runtime = match Runtime::new() {
         Ok(r) => r,
         Err(e) => {
@@ -121,7 +125,8 @@ fn run_worker(receiver: Receiver<TunnelCommand>) {
     let mut session: Option<(String, Session)> = None;
 
     while let Ok(command) = receiver.recv() {
-        match command {
+        let is_shutdown = matches!(command, TunnelCommand::Shutdown { .. });
+        let result = catch_unwind(AssertUnwindSafe(|| match command {
             TunnelCommand::Start {
                 key,
                 target,
@@ -159,8 +164,14 @@ fn run_worker(receiver: Receiver<TunnelCommand>) {
                     }
                 });
                 let _ = reply.send(());
-                break;
+                return;
             }
+        }));
+        if let Err(panic) = result {
+            eprintln!("[ngrok] worker command panic: {panic:?}");
+        }
+        if is_shutdown {
+            break;
         }
     }
 }
@@ -202,22 +213,28 @@ async fn start_tunnel(
             } else {
                 builder.authtoken(token_key.clone());
             }
-            let sess = builder
-                .connect()
+            eprintln!("[ngrok] connecting session...");
+            let connect_future = builder.connect();
+            let sess = tokio::time::timeout(Duration::from_secs(45), connect_future)
                 .await
+                .map_err(|_| "ngrok 连接超时".to_string())?
                 .map_err(|e| ngrok_error("ngrok 连接失败", e))?;
+            eprintln!("[ngrok] session connected");
             *session_slot = Some((token_key, sess.clone()));
             sess
         }
     };
 
     let target_url = Url::parse(&target).map_err(|e| format!("转发地址无效: {e}"))?;
-    let forwarder = session
-        .http_endpoint()
-        .metadata(format!("rv-netshare:{key}"))
-        .listen_and_forward(target_url)
+    eprintln!("[ngrok] creating endpoint for {key}...");
+    let mut endpoint_builder = session.http_endpoint();
+    endpoint_builder.metadata(format!("rv-netshare:{key}"));
+    let forwarder_future = endpoint_builder.listen_and_forward(target_url);
+    let forwarder = tokio::time::timeout(Duration::from_secs(45), forwarder_future)
         .await
+        .map_err(|_| "ngrok 隧道创建超时".to_string())?
         .map_err(|e| ngrok_error("ngrok 隧道创建失败", e))?;
+    eprintln!("[ngrok] endpoint ready for {key}");
     let public_url = forwarder.url().to_string();
     tunnels.insert(key, forwarder);
     Ok(public_url)

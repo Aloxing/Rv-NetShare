@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
 import { FileUp, FolderPlus, FolderUp, Link2, Plus, RefreshCw, Trash2, Upload } from '@lucide/vue';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
@@ -138,6 +138,12 @@ async function onRefreshIp() {
 
 onMounted(() => {
   setDropHandler((paths) => { void sharePaths(paths); });
+});
+onActivated(() => {
+  setDropHandler((paths) => { void sharePaths(paths); });
+});
+onDeactivated(() => {
+  setDropHandler(null);
 });
 onBeforeUnmount(() => {
   setDropHandler(null);

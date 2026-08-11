@@ -8,13 +8,14 @@ const props = defineProps<{ active: Tab }>();
 const emit = defineEmits<{ (e: 'change', tab: Tab): void }>();
 const state = useAppState();
 
-interface Item { key: Tab; label: string; count?: () => number; }
+interface Item { key: Tab; label: string; }
 
 const items: Item[] = [
-  { key: 'shares', label: '分享', count: () => state.shares.length },
-  { key: 'sites', label: '站点', count: () => state.sites.length },
-  { key: 'receive', label: '接收', count: () => state.receivers.length },
-  { key: 'history', label: '记录', count: () => state.history.length },
+  { key: 'shares', label: '分享' },
+  { key: 'sites', label: '站点' },
+  { key: 'receive', label: '接收' },
+  { key: 'fast', label: '高速' },
+  { key: 'history', label: '记录' },
   { key: 'settings', label: '设置' },
 ];
 
@@ -84,22 +85,13 @@ onBeforeUnmount(() => {
         v-for="(item, index) in items"
         :key="item.key"
         :ref="(el) => setItemRef(el, index)"
-        class="group relative z-10 flex h-8 w-20 items-center justify-center gap-2 rounded-full text-[13px] transition-all duration-150 active:scale-[0.97]"
+        class="relative z-10 flex h-8 w-20 items-center justify-center rounded-full text-[13px] transition-all duration-150 active:scale-[0.97]"
         :class="props.active === item.key
           ? 'font-medium text-[var(--color-accent-fg)]'
           : 'text-[var(--color-text-muted)] hover:text-[var(--color-accent)]'"
         @click="emit('change', item.key)"
       >
         <span class="whitespace-nowrap">{{ item.label }}</span>
-        <span
-          v-if="item.count && item.count() > 0"
-          class="min-w-[18px] rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums"
-          :class="props.active === item.key
-            ? 'bg-[var(--color-accent-fg)]/15 text-[var(--color-accent-fg)]'
-            : 'bg-[var(--color-bg-hover)] text-[var(--color-text-subtle)] group-hover:bg-[var(--color-bg-active)]'"
-        >
-          {{ item.count() }}
-        </span>
       </button>
     </div>
     <button

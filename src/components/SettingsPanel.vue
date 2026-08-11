@@ -6,12 +6,12 @@ import {
   pushToast,
   refreshLocalIp,
   setFontSize,
+  setFastPort,
   setNgrokAuthtoken,
   setSaveDir,
   setSharePort,
   setSitePort,
   setReceiveCommonPassword,
-  setReceiveDir,
   setThemeMode,
   useAppState,
 } from '../composables/useAppState';
@@ -41,31 +41,33 @@ const submittingDir = ref(false);
 const refreshingIp = ref(false);
 const sharePortInput = ref<string>(String(state.initial?.share_port ?? 48721));
 const sitePortInput = ref<string>(String(state.initial?.site_port ?? 48800));
+const fastPortInput = ref<string>(String(state.initial?.fast_port ?? 5443));
 const submittingSharePort = ref(false);
 const submittingSitePort = ref(false);
+const submittingFastPort = ref(false);
 const authtokenInput = ref<string>(state.initial?.ngrok_authtoken ?? '');
 const applyingToken = ref(false);
 const receivePasswordInput = ref<string>(state.initial?.receive_common_password ?? '');
 const savingReceivePassword = ref(false);
-const receiveDirInput = ref<string>(state.initial?.receive_dir ?? '');
-const submittingReceiveDir = ref(false);
 
 const hostname = computed(() => state.initial?.hostname ?? '-');
 const localIp = computed(() => state.initial?.local_ip ?? '-');
-const port = computed(() => state.initial?.port ?? 0);
 const rootUrl = computed(() =>
   state.initial ? 'http://' + state.initial.local_ip + ':' + state.initial.port + '/' : '-',
 );
 const rootPath = computed(() => state.initial?.save_dir ?? '-');
+const baseDir = computed(() => state.initial?.base_dir ?? '-');
+const receiveDir = computed(() => state.initial?.receive_dir ?? rootPath.value + '\\receive');
+const fastDiscoveryPort = computed(() => (state.initial?.fast_port ?? 5443) + 1);
 
 watch(() => state.initial, (initial) => {
   if (initial) {
     saveDirInput.value = initial.save_dir;
     sharePortInput.value = String(initial.share_port ?? 48721);
     sitePortInput.value = String(initial.site_port ?? 48800);
+    fastPortInput.value = String(initial.fast_port ?? 5443);
     authtokenInput.value = initial.ngrok_authtoken ?? '';
     receivePasswordInput.value = initial.receive_common_password ?? '';
-    receiveDirInput.value = initial.receive_dir ?? '';
   }
 }, { immediate: true });
 
@@ -143,12 +145,32 @@ async function applySitePort() {
   }
 }
 
+async function applyFastPort() {
+  const p = parsePort(fastPortInput.value);
+  if (p === null) {
+    pushToast('error', '端口无效');
+    return;
+  }
+  submittingFastPort.value = true;
+  try {
+    const bound = await setFastPort(p);
+    fastPortInput.value = String(bound);
+    pushToast('success', '高速端口已更新');
+  } catch (err) {
+    pushToast('error', String(err));
+  } finally {
+    submittingFastPort.value = false;
+  }
+}
+
 async function resetPorts() {
-  if (submittingSharePort.value || submittingSitePort.value) return;
+  if (submittingSharePort.value || submittingSitePort.value || submittingFastPort.value) return;
   sharePortInput.value = '48721';
   sitePortInput.value = '48800';
+  fastPortInput.value = '5443';
   await applySharePort();
   await applySitePort();
+  await applyFastPort();
 }
 
 async function saveNgrokToken() {
@@ -174,30 +196,6 @@ async function saveReceivePassword() {
     pushToast('error', String(err));
   } finally {
     savingReceivePassword.value = false;
-  }
-}
-
-async function applyReceiveDir() {
-  const value = receiveDirInput.value.trim();
-  if (!value) return;
-  submittingReceiveDir.value = true;
-  try {
-    const resolved = await setReceiveDir(value);
-    receiveDirInput.value = resolved;
-    pushToast('success', '接收目录已更新');
-  } catch (err) {
-    pushToast('error', String(err));
-  } finally {
-    submittingReceiveDir.value = false;
-  }
-}
-
-async function pickReceiveDir() {
-  try {
-    const selected = await open({ directory: true });
-    if (selected) receiveDirInput.value = selected;
-  } catch (err) {
-    pushToast('error', String(err));
   }
 }
 
@@ -276,7 +274,10 @@ async function onRefreshIp() {
               <div v-for="row in [
                 { label: '主机名', value: hostname, copyLabel: '主机名' },
                 { label: '局域网 IP', value: localIp, copyLabel: 'IP' },
-                { label: '监听端口', value: port + '（被占用时自动 +1）', copyLabel: '' },
+                { label: '分享端口', value: sharePortInput + '（HTTP 分享/接收）', copyLabel: '' },
+                { label: '站点起始端口', value: sitePortInput + '（静态站点）', copyLabel: '' },
+                { label: '高速直连端口', value: fastPortInput + '（QUIC 接收）', copyLabel: '' },
+                { label: '高速发现端口', value: fastDiscoveryPort + '（UDP 扫描）', copyLabel: '' },
                 { label: '根地址', value: rootUrl, copyLabel: '根地址' },
               ]" :key="row.label" class="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-[var(--color-bg-panel)] px-3 py-2 text-[12px]">
                 <span class="shrink-0 text-[var(--color-text-muted)]">{{ row.label }}</span>
@@ -301,7 +302,7 @@ async function onRefreshIp() {
               <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-icon-accent-soft)] text-[var(--color-icon-accent)]">
                 <HardDrive :size="14" />
               </div>
-              <span class="text-[12.5px] font-semibold">下载保存目录</span>
+              <span class="text-[12.5px] font-semibold">统一数据保存目录</span>
             </div>
             <div class="flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-panel)] px-3 py-2">
               <FolderCog :size="14" class="shrink-0 text-[var(--color-text-subtle)]" />
@@ -318,6 +319,26 @@ async function onRefreshIp() {
               <button type="button" class="inline-flex h-9 shrink-0 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-3 text-[11.5px] text-[var(--color-text)] transition hover:bg-[var(--color-bg-hover)]" @click="pickFolder">浏览</button>
               <button type="submit" class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3.5 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50" :disabled="submittingDir || !saveDirInput.trim()">应用</button>
             </form>
+
+            <div class="mt-4 mb-2 text-[11.5px] font-medium text-[var(--color-text-muted)]">主题默认目录</div>
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-start justify-between gap-3 rounded-lg bg-[var(--color-bg-panel)] px-3 py-2 text-[11.5px]">
+                <span class="shrink-0 text-[var(--color-text-muted)]">分享 / 站点配置</span>
+                <span class="min-w-0 truncate font-mono text-[10.5px] text-[var(--color-text)]" :title="baseDir">{{ baseDir }}</span>
+              </div>
+              <div class="flex items-start justify-between gap-3 rounded-lg bg-[var(--color-bg-panel)] px-3 py-2 text-[11.5px]">
+                <span class="shrink-0 text-[var(--color-text-muted)]">下载记录</span>
+                <span class="min-w-0 truncate font-mono text-[10.5px] text-[var(--color-text)]" :title="rootPath + '\\history.json'">{{ rootPath }}\history.json</span>
+              </div>
+              <div class="flex items-start justify-between gap-3 rounded-lg bg-[var(--color-bg-panel)] px-3 py-2 text-[11.5px]">
+                <span class="shrink-0 text-[var(--color-text-muted)]">接收上传目录</span>
+                <span class="min-w-0 truncate font-mono text-[10.5px] text-[var(--color-text)]" :title="receiveDir + '\\<卡片ID>'">{{ receiveDir }}\{{ '<卡片ID>' }}</span>
+              </div>
+              <div class="flex items-start justify-between gap-3 rounded-lg bg-[var(--color-bg-panel)] px-3 py-2 text-[11.5px]">
+                <span class="shrink-0 text-[var(--color-text-muted)]">高速接收目录</span>
+                <span class="min-w-0 truncate font-mono text-[10.5px] text-[var(--color-text)]" :title="receiveDir + '\\fast'">{{ receiveDir }}\fast</span>
+              </div>
+            </div>
           </section>
 
           <!-- 端口 -->
@@ -332,7 +353,7 @@ async function onRefreshIp() {
               <button
                 class="inline-flex h-7 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)] disabled:opacity-50"
                 type="button"
-                :disabled="submittingSharePort || submittingSitePort"
+                :disabled="submittingSharePort || submittingSitePort || submittingFastPort"
                 @click="resetPorts"
               >
                 重置
@@ -389,6 +410,32 @@ async function onRefreshIp() {
                   </button>
                 </form>
               </div>
+              <div class="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-3">
+                <div class="mb-2 flex items-center justify-between">
+                  <span class="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--color-text-muted)]">
+                    <RadioTower :size="13" />
+                    高速直连端口
+                  </span>
+                  <span class="text-[10px] text-[var(--color-text-subtle)]">发现端口自动 +1：{{ fastDiscoveryPort }}</span>
+                </div>
+                <form class="flex gap-2" @submit.prevent="applyFastPort">
+                  <input
+                    v-model="fastPortInput"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    class="rv-input h-9 min-w-0 flex-1 font-mono text-[11.5px]"
+                    :disabled="submittingFastPort"
+                  />
+                  <button
+                    type="submit"
+                    class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50"
+                    :disabled="submittingFastPort"
+                  >
+                    应用
+                  </button>
+                </form>
+              </div>
             </div>
           </section>
 
@@ -407,26 +454,6 @@ async function onRefreshIp() {
               >
                 {{ state.initial?.receive_common_password ? '通用密码已配置' : '通用密码未配置' }}
               </span>
-            </div>
-            <div class="mb-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-3">
-              <div class="mb-2 flex items-center gap-2">
-                <FolderCog :size="13" class="text-[var(--color-text-subtle)]" />
-                <span class="text-[11.5px] font-medium text-[var(--color-text-muted)]">接收保存目录</span>
-              </div>
-              <div class="flex items-center gap-2 rounded-lg bg-[var(--color-bg-hover)] px-3 py-2">
-                <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]" :title="receiveDirInput">{{ receiveDirInput }}</span>
-              </div>
-              <form class="mt-2.5 flex gap-2" @submit.prevent="applyReceiveDir">
-                <input
-                  v-model="receiveDirInput"
-                  type="text"
-                  placeholder="D:\received-files"
-                  class="rv-input h-9 min-w-0 flex-1 font-mono text-[11.5px]"
-                  :disabled="submittingReceiveDir"
-                />
-                <button type="button" class="inline-flex h-9 shrink-0 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-3 text-[11.5px] text-[var(--color-text)] transition hover:bg-[var(--color-bg-hover)]" @click="pickReceiveDir">浏览</button>
-                <button type="submit" class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3.5 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50" :disabled="submittingReceiveDir || !receiveDirInput.trim()">应用</button>
-              </form>
             </div>
             <div class="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-panel)] p-3">
               <div class="mb-2 text-[11.5px] font-medium text-[var(--color-text-muted)]">通用加密密码</div>
@@ -546,9 +573,12 @@ async function onRefreshIp() {
               <span class="text-[12.5px] font-semibold">关于</span>
             </div>
             <div class="flex min-h-0 flex-1 flex-col gap-1.5">
+              <div class="rounded-lg bg-[var(--color-bg-panel)] p-3 text-[12px] leading-relaxed text-[var(--color-text-muted)]">
+                RV NetShare 是局域网文件分享与接收工具：支持浏览器分享、静态站点、网页接收、ngrok 公网穿透、QUIC 高速直连、记录分类与分页，并支持关闭窗口后驻留系统托盘。
+              </div>
               <div class="flex items-center justify-between gap-3 rounded-lg bg-[var(--color-bg-panel)] px-3 py-2 text-[12px]">
                 <span class="text-[var(--color-text-muted)]">版本</span>
-                <span class="truncate font-mono text-[var(--color-text)]">v1.1.0</span>
+                <span class="truncate font-mono text-[var(--color-text)]">v1.5.1</span>
               </div>
               <div class="flex items-center justify-between gap-3 rounded-lg bg-[var(--color-bg-panel)] px-3 py-2 text-[12px]">
                 <span class="shrink-0 text-[var(--color-text-muted)]">本地数据</span>

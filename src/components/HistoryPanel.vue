@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   CalendarDays,
   Check,
   Clock3,
   Download,
-  File,
-  Folder,
   Globe,
   Inbox,
   Network,
@@ -14,6 +12,7 @@ import {
   Trash2,
   Users,
   X,
+  Zap,
 } from '@lucide/vue';
 import { clearHistory, removeHistory, useAppState } from '../composables/useAppState';
 import { formatBytes, formatTimestamp } from '../utils/format';
@@ -22,7 +21,7 @@ import FilterSelect from './FilterSelect.vue';
 
 const state = useAppState();
 
-type RecordKind = 'file' | 'folder' | 'site' | 'receive' | 'unknown';
+type RecordKind = 'share' | 'site' | 'receive' | 'fast' | 'unknown';
 type GroupMode = 'peer' | 'resource' | 'date';
 
 const keyword = ref('');
@@ -30,13 +29,15 @@ const kindFilter = ref<RecordKind | 'all'>('all');
 const statusFilter = ref<'all' | 'success' | 'failed'>('all');
 const timeFilter = ref<'all' | 'today' | '7d' | '30d'>('all');
 const groupMode = ref<GroupMode>('peer');
+const PAGE_SIZE = 50;
+const currentPage = ref(1);
 
 const kindOptions = [
   { value: 'all' as const, label: '全部类型' },
-  { value: 'file' as const, label: '文件' },
-  { value: 'folder' as const, label: '文件夹' },
+  { value: 'share' as const, label: '分享' },
   { value: 'site' as const, label: '站点' },
   { value: 'receive' as const, label: '接收' },
+  { value: 'fast' as const, label: '高速' },
   { value: 'unknown' as const, label: '其他' },
 ];
 const statusOptions = [
@@ -57,11 +58,13 @@ const groupOptions = [
 ];
 
 function recordKind(item: AccessRecord): RecordKind {
+  if (item.kind === 'fast') return 'fast';
   if (item.kind === 'receive') return 'receive';
   if (item.kind === 'site') return 'site';
+  if (item.kind === 'share') return 'share';
   if (state.sites.some((site) => site.id === item.share_id)) return 'site';
   const share = state.shares.find((share) => share.id === item.share_id);
-  return share?.kind ?? 'unknown';
+  return share ? 'share' : 'unknown';
 }
 
 function resourceLabel(item: AccessRecord) {
@@ -73,14 +76,14 @@ function resourceLabel(item: AccessRecord) {
 }
 
 function kindLabel(kind: RecordKind) {
-  return { file: '文件', folder: '文件夹', site: '站点', receive: '接收', unknown: '其他' }[kind];
+  return { share: '分享', site: '站点', receive: '接收', fast: '高速', unknown: '其他' }[kind];
 }
 
 function kindClass(kind: RecordKind) {
-  if (kind === 'file') return 'bg-[var(--color-success-soft)] text-[var(--color-success)]';
-  if (kind === 'folder') return 'bg-[var(--color-icon-warning-soft)] text-[var(--color-icon-warning)]';
-  if (kind === 'site') return 'bg-[var(--color-icon-accent-soft)] text-[var(--color-icon-accent)]';
+  if (kind === 'share') return 'bg-[var(--color-icon-accent-soft)] text-[var(--color-icon-accent)]';
+  if (kind === 'site') return 'bg-[var(--color-icon-warning-soft)] text-[var(--color-icon-warning)]';
   if (kind === 'receive') return 'bg-[var(--color-success-soft)] text-[var(--color-success)]';
+  if (kind === 'fast') return 'bg-[var(--color-success-soft)] text-[var(--color-success)]';
   return 'bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]';
 }
 
@@ -118,6 +121,17 @@ const filtered = computed(() => {
   });
 });
 
+const pagedItems = computed(() =>
+  filtered.value.slice(
+    (currentPage.value - 1) * PAGE_SIZE,
+    currentPage.value * PAGE_SIZE,
+  ),
+);
+
+function pageCount(total: number) {
+  return Math.max(1, Math.ceil(total / PAGE_SIZE));
+}
+
 const filteredBytes = computed(() =>
   filtered.value.reduce((sum, item) => sum + item.bytes, 0),
 );
@@ -138,6 +152,10 @@ const hasFilters = computed(
     timeFilter.value !== 'all',
 );
 
+const currentKindLabel = computed(() =>
+  kindFilter.value === 'all' ? '全部主题' : kindLabel(kindFilter.value),
+);
+
 function resetFilters() {
   keyword.value = '';
   kindFilter.value = 'all';
@@ -154,7 +172,7 @@ interface HistoryGroup {
 
 const groups = computed<HistoryGroup[]>(() => {
   const byKey = new Map<string, HistoryGroup>();
-  for (const item of filtered.value) {
+  for (const item of pagedItems.value) {
     let key: string;
     let label: string;
     let kind: RecordKind | undefined;
@@ -184,6 +202,15 @@ const groups = computed<HistoryGroup[]>(() => {
   return list;
 });
 
+watch([keyword, kindFilter, statusFilter, timeFilter], () => {
+  currentPage.value = 1;
+});
+
+watch(() => filtered.value.length, () => {
+  const max = pageCount(filtered.value.length);
+  if (currentPage.value > max) currentPage.value = max;
+});
+
 function groupBytes(items: AccessRecord[]) {
   return items.reduce((sum, item) => sum + item.bytes, 0);
 }
@@ -205,6 +232,7 @@ async function onRemove(item: AccessRecord) {
         <Clock3 :size="15" class="text-[var(--color-icon-accent)]" />
         <span class="text-[13px] font-semibold">记录</span>
         <span class="rounded-full bg-[var(--color-bg-hover)] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--color-text-muted)]">{{ state.history.length }}</span>
+        <span v-if="kindFilter !== 'all'" class="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--color-accent)]">主题：{{ currentKindLabel }}</span>
       </div>
       <button
         class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-transparent px-3 text-[12px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] disabled:opacity-50"
@@ -296,10 +324,10 @@ async function onRemove(item: AccessRecord) {
                 <td colspan="6" class="px-4 py-2">
                   <div class="flex items-center gap-2">
                     <Network v-if="groupMode === 'peer'" :size="13" class="shrink-0 text-[var(--color-icon-accent)]" />
-                    <File v-else-if="group.kind === 'file'" :size="13" class="shrink-0 text-[var(--color-success)]" />
-                    <Folder v-else-if="group.kind === 'folder'" :size="13" class="shrink-0 text-[var(--color-icon-warning)]" />
+                    <Network v-else-if="group.kind === 'share'" :size="13" class="shrink-0 text-[var(--color-icon-accent)]" />
                     <Globe v-else-if="group.kind === 'site'" :size="13" class="shrink-0 text-[var(--color-icon-accent)]" />
                     <Inbox v-else-if="group.kind === 'receive'" :size="13" class="shrink-0 text-[var(--color-success)]" />
+                    <Zap v-else-if="group.kind === 'fast'" :size="13" class="shrink-0 text-[var(--color-success)]" />
                     <CalendarDays v-else-if="groupMode === 'date'" :size="13" class="shrink-0 text-[var(--color-icon-accent)]" />
                     <Network v-else :size="13" class="shrink-0 text-[var(--color-text-subtle)]" />
                     <span class="truncate font-mono text-[11.5px] font-semibold" :title="group.label">{{ group.label }}</span>
@@ -364,6 +392,26 @@ async function onRemove(item: AccessRecord) {
             </tr>
           </tbody>
         </table>
+      </div>
+      <div v-if="filtered.length" class="mt-3 flex items-center justify-between text-[11.5px] text-[var(--color-text-muted)]">
+        <span>共 {{ filtered.length }} 条记录</span>
+        <div class="flex items-center gap-2">
+          <button
+            class="inline-flex h-7 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11px] transition hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
+            :disabled="currentPage <= 1"
+            @click="currentPage--"
+          >
+            上一页
+          </button>
+          <span class="tabular-nums">{{ currentPage }} / {{ pageCount(filtered.length) }}</span>
+          <button
+            class="inline-flex h-7 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11px] transition hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
+            :disabled="currentPage >= pageCount(filtered.length)"
+            @click="currentPage++"
+          >
+            下一页
+          </button>
+        </div>
       </div>
     </div>
   </section>

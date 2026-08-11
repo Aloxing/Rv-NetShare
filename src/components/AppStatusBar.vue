@@ -32,7 +32,7 @@ const time = computed(() => {
       <span class="flex items-center gap-1.5"><Clock3 :size="13" />{{ props.history }} 条记录</span>
     </div>
     <div class="flex items-center gap-4">
-      <span class="font-mono tabular-nums">{{ state.initial?.local_ip ?? '-' }}:{{ state.initial?.port ?? '-' }}</span>
+      <span class="font-mono tabular-nums">{{ state.initial?.local_ip ?? '-' }}</span>
       <span class="h-3 w-px bg-[var(--color-border)]"></span>
       <span class="font-mono tabular-nums">{{ time }}</span>
     </div>

@@ -11,6 +11,7 @@
 // crates so the project keeps building in environments where crates.io
 // is unreachable.
 
+mod fast;
 mod html;
 mod net;
 pub mod server;
@@ -50,12 +51,14 @@ struct InitialState {
     hostname: String,
     port: u16,
     save_dir: String,
+    base_dir: String,
     shares: Vec<ShareSession>,
     sites: Vec<SiteSession>,
     receivers: Vec<ReceiveSession>,
     receive_dir: String,
     share_port: Option<u16>,
     site_port: Option<u16>,
+    fast_port: Option<u16>,
     ngrok_authtoken: Option<String>,
     receive_common_password: Option<String>,
     history: Vec<AccessRecord>,
@@ -66,9 +69,9 @@ struct AppConfig {
     save_dir: Option<String>,
     share_port: Option<u16>,
     site_port: Option<u16>,
+    fast_port: Option<u16>,
     ngrok_authtoken: Option<String>,
     receive_common_password: Option<String>,
-    receive_dir: Option<String>,
 }
 
 const DEFAULT_PORT: u16 = 48721;
@@ -169,13 +172,6 @@ pub(crate) fn receive_common_password(state: &AppState) -> Option<String> {
 }
 
 pub(crate) fn receive_root_dir(state: &AppState) -> PathBuf {
-    let cfg = read_config(state);
-    if let Some(custom) = cfg.receive_dir.as_deref() {
-        let path = PathBuf::from(custom);
-        if !path.as_os_str().is_empty() {
-            return path;
-        }
-    }
     state.data_dir.lock().unwrap().clone().join("receive")
 }
 
@@ -278,12 +274,14 @@ fn app_initial_state(state: State<'_, AppState>) -> Result<InitialState, String>
         hostname,
         port: *state.port.lock().unwrap(),
         save_dir: save_dir.to_string_lossy().into_owned(),
+        base_dir: state.base_dir.lock().unwrap().display().to_string(),
         shares,
         sites,
         receivers,
         receive_dir: receive_dir.to_string_lossy().into_owned(),
         share_port: cfg.share_port,
         site_port: cfg.site_port,
+        fast_port: cfg.fast_port,
         ngrok_authtoken: cfg.ngrok_authtoken,
         receive_common_password: cfg.receive_common_password,
         history,
@@ -722,21 +720,17 @@ fn set_receive_common_password(state: State<'_, AppState>, password: String) -> 
 }
 
 #[tauri::command]
-fn set_receive_dir(state: State<'_, AppState>, path: String) -> Result<String, String> {
-    let path = path.trim();
-    if path.is_empty() {
-        return Err("路径不能为空".to_string());
+fn set_fast_port(state: State<'_, AppState>, port: u16) -> Result<u16, String> {
+    if port == 0 {
+        return Err("端口无效".to_string());
     }
-    let target = PathBuf::from(path);
-    if target.exists() && !target.is_dir() {
-        return Err("必须是文件夹".to_string());
+    if fast::fast_service_port().is_some() {
+        return Err("请先停止高速接收服务再修改端口".to_string());
     }
-    std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-    let resolved = std::fs::canonicalize(&target).unwrap_or(target.clone());
     let mut cfg = read_config(&state);
-    cfg.receive_dir = Some(resolved.to_string_lossy().into_owned());
+    cfg.fast_port = Some(port);
     write_config(&state, &cfg);
-    Ok(resolved.to_string_lossy().into_owned())
+    Ok(port)
 }
 
 #[tauri::command]
@@ -772,6 +766,87 @@ fn open_receive_dir(state: State<'_, AppState>, id: String) -> Result<(), String
     let dir = receive_root_dir(&state).join(&id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     reveal_in_explorer(&dir)
+}
+
+#[tauri::command]
+async fn fast_start(app: tauri::AppHandle, port: Option<u16>) -> Result<u16, String> {
+    fast::start_service(app, port.unwrap_or(fast::DEFAULT_FAST_PORT)).await
+}
+
+#[tauri::command]
+async fn fast_stop() -> Result<(), String> {
+    fast::stop_service().await
+}
+
+#[tauri::command]
+async fn fast_discover(timeout_ms: Option<u64>) -> Result<Vec<fast::FastPeer>, String> {
+    fast::discover_peers(timeout_ms.unwrap_or(900)).await
+}
+
+#[tauri::command]
+async fn fast_send(
+    app: tauri::AppHandle,
+    target: String,
+    paths: Vec<String>,
+) -> Result<String, String> {
+    let target = target
+        .trim()
+        .parse::<std::net::SocketAddr>()
+        .map_err(|e| format!("目标地址无效: {e}"))?;
+    let paths = paths.into_iter().map(std::path::PathBuf::from).collect();
+    let id = fast::send_transfer(target, paths, app).await?;
+    Ok(id.to_string())
+}
+
+#[tauri::command]
+fn fast_status() -> Result<Option<u16>, String> {
+    Ok(fast::fast_service_port())
+}
+
+#[tauri::command]
+fn fast_open_receive_dir(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = receive_root_dir(&state).join("fast");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    reveal_in_explorer(&dir)
+}
+
+#[tauri::command]
+fn fast_received_files(state: State<'_, AppState>) -> Result<Vec<fast::FastReceivedFile>, String> {
+    let root = receive_root_dir(&state).join("fast");
+    fast::scan_received_files(&root)
+}
+
+#[tauri::command]
+fn fast_delete_received(state: State<'_, AppState>, paths: Vec<String>) -> Result<(), String> {
+    let root = receive_root_dir(&state).join("fast");
+    fast::delete_received(&root, &paths)
+}
+
+#[tauri::command]
+fn fast_clear_received(state: State<'_, AppState>) -> Result<(), String> {
+    let root = receive_root_dir(&state).join("fast");
+    fast::clear_received(&root)
+}
+
+#[tauri::command]
+fn fast_sent_history(state: State<'_, AppState>) -> Result<Vec<fast::FastSentRecord>, String> {
+    let dir = state.base_dir.lock().unwrap().clone();
+    fast::read_sent_history(&dir)
+}
+
+#[tauri::command]
+fn fast_save_sent_history(
+    state: State<'_, AppState>,
+    records: Vec<fast::FastSentRecord>,
+) -> Result<(), String> {
+    let dir = state.base_dir.lock().unwrap().clone();
+    fast::write_sent_history(&dir, &records)
+}
+
+#[tauri::command]
+fn fast_clear_sent_history(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.base_dir.lock().unwrap().clone();
+    fast::write_sent_history(&dir, &[])
 }
 
 #[tauri::command]
@@ -1314,10 +1389,22 @@ pub fn run() {
             remove_receiver,
             clear_receivers,
             set_receive_common_password,
-            set_receive_dir,
+            set_fast_port,
             start_receiver_tunnel,
             stop_receiver_tunnel,
             open_receive_dir,
+            fast_start,
+            fast_stop,
+            fast_discover,
+            fast_send,
+            fast_status,
+            fast_open_receive_dir,
+            fast_received_files,
+            fast_delete_received,
+            fast_clear_received,
+            fast_sent_history,
+            fast_save_sent_history,
+            fast_clear_sent_history,
             set_share_port,
             set_site_port,
             set_ngrok_authtoken,

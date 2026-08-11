@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
 import { FolderPlus, Globe, Link2, Plus, Trash2, Upload } from '@lucide/vue';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
@@ -105,6 +105,12 @@ async function stopAll() {
 
 onMounted(() => {
   setDropHandler((paths) => { void addSitePaths(paths); });
+});
+onActivated(() => {
+  setDropHandler((paths) => { void addSitePaths(paths); });
+});
+onDeactivated(() => {
+  setDropHandler(null);
 });
 onBeforeUnmount(() => {
   setDropHandler(null);

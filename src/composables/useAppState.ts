@@ -1,7 +1,7 @@
 import { reactive, readonly } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { AccessRecord, InitialState, PathCheck, ReceiveSession, ShareSession, SiteSession } from '../types';
+import type { AccessRecord, FastPeer, FastReceivedFile, FastSentRecord, InitialState, PathCheck, ReceiveSession, ShareSession, SiteSession } from '../types';
 import { loadThemeMode, setThemeMode as persistThemeMode, type ThemeMode } from '../utils/theme';
 
 // =============================================================================
@@ -124,9 +124,16 @@ export async function initAppState() {
     s.ready = true;
   });
 
+  let fastToast: { id: string; time: number } | null = null;
   unlisten = await listen<AccessRecord>('share-access', (event) => {
     mutate((s) => { s.history = [event.payload, ...s.history].slice(0, 500); });
-    if (event.payload.kind === 'receive') {
+    if (event.payload.kind === 'fast') {
+      const now = Date.now();
+      if (!fastToast || fastToast.id !== event.payload.share_id || now - fastToast.time > 2000) {
+        pushToast('success', '收到高速文件：' + event.payload.share_name);
+        fastToast = { id: event.payload.share_id, time: now };
+      }
+    } else if (event.payload.kind === 'receive') {
       pushToast('success', '收到文件：' + event.payload.share_name);
     } else {
       pushToast('info', event.payload.peer + ' 下载了 ' + event.payload.share_name);
@@ -324,16 +331,6 @@ export async function setReceiveCommonPassword(password: string) {
   });
 }
 
-export async function setReceiveDir(path: string): Promise<string> {
-  const resolved = await invoke<string>('set_receive_dir', { path });
-  mutate((s) => {
-    if (s.initial) {
-      s.initial = { ...s.initial, receive_dir: resolved };
-    }
-  });
-  return resolved;
-}
-
 export async function startReceiveTunnel(id: string): Promise<string> {
   const url = await invoke<string>('start_receiver_tunnel', { id });
   mutate((s) => { s.ngrokUrls['receive:' + id] = url; });
@@ -347,6 +344,54 @@ export async function stopReceiveTunnel(id: string): Promise<void> {
 
 export async function openReceiveDir(id: string) {
   return invoke<void>('open_receive_dir', { id });
+}
+
+export async function fastStart(port?: number): Promise<number> {
+  return invoke<number>('fast_start', { port });
+}
+
+export async function fastStop(): Promise<void> {
+  await invoke<void>('fast_stop');
+}
+
+export async function fastStatus(): Promise<number | null> {
+  return invoke<number | null>('fast_status');
+}
+
+export async function fastDiscover(timeoutMs?: number): Promise<FastPeer[]> {
+  return invoke<FastPeer[]>('fast_discover', { timeoutMs });
+}
+
+export async function fastSend(target: string, paths: string[]): Promise<string> {
+  return invoke<string>('fast_send', { target, paths });
+}
+
+export async function fastOpenReceiveDir(): Promise<void> {
+  return invoke<void>('fast_open_receive_dir');
+}
+
+export async function fastListReceived(): Promise<FastReceivedFile[]> {
+  return invoke<FastReceivedFile[]>('fast_received_files');
+}
+
+export async function fastDeleteReceived(paths: string[]): Promise<void> {
+  await invoke<void>('fast_delete_received', { paths });
+}
+
+export async function fastClearReceived(): Promise<void> {
+  await invoke<void>('fast_clear_received');
+}
+
+export async function fastSentHistory(): Promise<FastSentRecord[]> {
+  return invoke<FastSentRecord[]>('fast_sent_history');
+}
+
+export async function fastSaveSentHistory(records: FastSentRecord[]): Promise<void> {
+  await invoke<void>('fast_save_sent_history', { records });
+}
+
+export async function fastClearSentHistory(): Promise<void> {
+  await invoke<void>('fast_clear_sent_history');
 }
 
 export async function openPath(path: string) {
@@ -399,6 +444,16 @@ export async function setSitePort(port: number): Promise<number> {
     }
     if (s.initial) {
       s.initial = { ...s.initial, site_port: port };
+    }
+  });
+  return bound;
+}
+
+export async function setFastPort(port: number): Promise<number> {
+  const bound = await invoke<number>('set_fast_port', { port });
+  mutate((s) => {
+    if (s.initial) {
+      s.initial = { ...s.initial, fast_port: bound };
     }
   });
   return bound;
