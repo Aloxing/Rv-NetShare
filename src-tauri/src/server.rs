@@ -1540,6 +1540,7 @@ mod tests {
     fn folder_session(id: &str, path: &Path) -> ShareSession {
         ShareSession {
             id: id.to_string(),
+            number: "1".to_string(),
             name: path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -1556,6 +1557,7 @@ mod tests {
     fn site_session(id: &str, path: &Path, port: u16) -> SiteSession {
         SiteSession {
             id: id.to_string(),
+            number: "2".to_string(),
             name: path
                 .file_name()
                 .and_then(|s| s.to_str())

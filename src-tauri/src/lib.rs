@@ -24,8 +24,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, State};
 
 use crate::net::{get_hostname, get_local_ip};
@@ -72,6 +70,7 @@ struct AppConfig {
     fast_port: Option<u16>,
     ngrok_authtoken: Option<String>,
     receive_common_password: Option<String>,
+
 }
 
 const DEFAULT_PORT: u16 = 48721;
@@ -104,14 +103,6 @@ fn random_id() -> String {
         x = x.wrapping_mul(0x100000001b3);
     }
     out
-}
-
-fn show_main_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
 }
 
 /// Windows `canonicalize()` can return `\\?\`-prefixed extended paths; strip
@@ -224,6 +215,51 @@ fn resolve_data_dir(state: &AppState) -> PathBuf {
         }
     }
     state.data_dir.lock().unwrap().clone()
+}
+
+// ---------------------------------------------------------------------------
+// Card numbers
+// ---------------------------------------------------------------------------
+//
+// Every share/site card gets a random UUID v4 when it is created: unpredictable,
+// never reused, and unique across shares and sites. History rows are grouped by
+// the card and labelled with it.
+
+/// Fresh random identifier for a new card.
+fn new_card_number() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn is_card_number(value: &str) -> bool {
+    uuid::Uuid::parse_str(value).is_ok()
+}
+
+/// Make sure every restored card carries a UUID: upgrades legacy sequential
+/// numbers and cards saved before numbers existed, then rewrites the files.
+fn ensure_card_numbers(state: &AppState) {
+    let mut changed = false;
+    {
+        let mut shares = state.shares.lock().unwrap();
+        for share in shares.values_mut() {
+            if !is_card_number(&share.number) {
+                share.number = new_card_number();
+                changed = true;
+            }
+        }
+    }
+    {
+        let mut sites = state.sites.lock().unwrap();
+        for site in sites.values_mut() {
+            if !is_card_number(&site.number) {
+                site.number = new_card_number();
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        persist_shares(state);
+        persist_sites(state);
+    }
 }
 
 /// Single-level directory stats: counts direct children and sums the
@@ -366,6 +402,7 @@ fn create_share(state: State<'_, AppState>, path: String) -> Result<ShareSession
         .to_string();
     let session = ShareSession {
         id: random_id(),
+        number: new_card_number(),
         name,
         path: path.to_string_lossy().into_owned(),
         kind,
@@ -490,6 +527,7 @@ fn create_site(
         .to_string();
     let mut session = SiteSession {
         id: random_id(),
+        number: new_card_number(),
         name,
         path: strip_extended_prefix(&canonical.to_string_lossy()),
         size,
@@ -1190,6 +1228,7 @@ fn resolve_share_paths(
             .to_string();
         let session = ShareSession {
             id: random_id(),
+            number: new_card_number(),
             name,
             path: strip_extended_prefix(&canonical.to_string_lossy()),
             kind,
@@ -1213,12 +1252,232 @@ fn read_file_meta(path: String) -> Result<PathCheck, String> {
     Ok(check_one(&path))
 }
 
+// ---------------------------------------------------------------------------
+// Single-instance guard
+// ---------------------------------------------------------------------------
+//
+// The app must never run twice. On Windows a named mutex provides the lock:
+// the first process keeps the handle for its whole lifetime, and any later
+// process gets ERROR_ALREADY_EXISTS, brings the existing window back and exits
+// before Tauri is initialised. Implemented on top of windows-sys so the crate
+// graph stays unchanged (no extra crates to download).
+
+#[cfg(windows)]
+mod single_instance {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    /// Held for the process lifetime: the mutex only dies with the last handle.
+    static MUTEX: AtomicIsize = AtomicIsize::new(0);
+    /// Auto-reset event waited on by the running instance. A later launch sets
+    /// it instead of trying to hunt for the window by title.
+    static SHOW_EVENT: AtomicIsize = AtomicIsize::new(0);
+
+    const MUTEX_NAME: &str = "Local\\rv-netshare-single-instance";
+    const EVENT_NAME: &str = "Local\\rv-netshare-show-window";
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// `true` when this process owns the instance lock and may start.
+    /// `false` means another instance is alive and has been asked to show up.
+    pub fn claim() -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::System::Threading::{
+            CreateEventW, CreateMutexW, OpenMutexW,
+        };
+
+        /// `SYNCHRONIZE` access right; only used to probe for the lock.
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+
+        let name = wide(MUTEX_NAME);
+
+        // Probe first: when the running instance was started with a different
+        // integrity level, CreateMutexW on the existing name fails with
+        // ACCESS_DENIED instead of returning a handle + ERROR_ALREADY_EXISTS.
+        let existing = unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) };
+        if !existing.is_null() {
+            unsafe { CloseHandle(existing) };
+            signal_existing_instance();
+            return false;
+        }
+
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            let err = unsafe { GetLastError() };
+            eprintln!("[instance] mutex create failed (os error {err}); starting anyway");
+            return true;
+        }
+        // Read the error immediately: it is only meaningful right after the call.
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            unsafe { CloseHandle(handle) };
+            signal_existing_instance();
+            return false;
+        }
+
+        MUTEX.store(handle as isize, Ordering::Relaxed);
+        // Created unlocked and auto-reset, so a signal that arrives before the
+        // watcher thread starts still wakes it up.
+        let event_name = wide(EVENT_NAME);
+        let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, event_name.as_ptr()) };
+        if !event.is_null() {
+            SHOW_EVENT.store(event as isize, Ordering::Relaxed);
+        }
+        true
+    }
+
+    /// Ask the already-running process to restore and focus its window.
+    fn signal_existing_instance() {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+
+        let name = wide(EVENT_NAME);
+        let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+        if !event.is_null() {
+            unsafe {
+                SetEvent(event);
+                CloseHandle(event);
+            }
+        }
+    }
+
+    /// Block until another launch asks us to show the window.
+    /// Returns `false` when there is no usable event (the watcher should stop).
+    pub fn wait_for_show_request() -> bool {
+        use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+
+        let event = SHOW_EVENT.load(Ordering::Relaxed) as HANDLE;
+        if event.is_null() {
+            return false;
+        }
+        unsafe { WaitForSingleObject(event, INFINITE) == WAIT_OBJECT_0 }
+    }
+}
+
+#[cfg(not(windows))]
+mod single_instance {
+    /// Non-Windows builds keep the historical behaviour (no extra plumbing).
+    pub fn claim() -> bool {
+        true
+    }
+}
+
+/// Turn a "second launch" signal into "restore and focus my window".
+/// Runs on a worker thread: Tauri proxies the window calls to the main thread.
+#[cfg(windows)]
+fn spawn_show_watcher<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    std::thread::Builder::new()
+        .name("rv-show-window".into())
+        .spawn(move || {
+            while single_instance::wait_for_show_request() {
+                eprintln!("[instance] second launch detected, restoring window");
+                if let Some(window) = app.get_webview_window("main") {
+                    if window.is_minimized().unwrap_or(false) {
+                        let _ = window.unminimize();
+                    }
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        })
+        .ok();
+}
+
+#[cfg(test)]
+mod card_number_tests {
+    use super::*;
+
+    fn temp_state(tag: &str) -> (PathBuf, AppState) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("rv-netshare-num-{tag}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        (dir.clone(), AppState::new(dir.clone(), dir, DEFAULT_PORT))
+    }
+
+    fn share_with(id: &str, number: &str) -> ShareSession {
+        ShareSession {
+            id: id.to_string(),
+            number: number.to_string(),
+            name: "n".to_string(),
+            path: "p".to_string(),
+            kind: ShareKind::File,
+            size: 0,
+            total_bytes: 0,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn card_numbers_are_unique_uuids() {
+        let a = new_card_number();
+        let b = new_card_number();
+        assert!(uuid::Uuid::parse_str(&a).is_ok(), "not a uuid: {a}");
+        assert!(uuid::Uuid::parse_str(&b).is_ok(), "not a uuid: {b}");
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn legacy_numbers_are_upgraded_to_uuids_and_persisted() {
+        let (dir, state) = temp_state("legacy");
+        state
+            .shares
+            .lock()
+            .unwrap()
+            .insert("old".to_string(), share_with("old", "12"));
+        ensure_card_numbers(&state);
+        let number = state
+            .shares
+            .lock()
+            .unwrap()
+            .get("old")
+            .unwrap()
+            .number
+            .clone();
+        assert!(uuid::Uuid::parse_str(&number).is_ok(), "not migrated: {number}");
+        let raw = std::fs::read_to_string(dir.join("shares.json")).unwrap();
+        assert!(raw.contains(&number), "shares.json: {raw}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lan_page_prints_the_full_uuid() {
+        let uuid = "3f9a21c4-8e6b-4f1d-9a2e-123456789abc";
+        let body = crate::html::render_index(&[share_with("web", uuid)], &[]);
+        assert!(body.contains(uuid), "index page should carry the full uuid");
+    }
+
+    #[test]
+    fn legacy_files_with_integer_numbers_still_deserialize() {
+        let json = r#"[{"id":"a","number":7,"name":"n","path":"p","kind":"file","size":0,"total_bytes":0,"created_at":0}]"#;
+        let parsed: Vec<ShareSession> = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed[0].number, "7");
+        ensure_card_numbers(&AppState::new(
+            std::env::temp_dir().join("rv-netshare-migrate-probe"),
+            std::env::temp_dir().join("rv-netshare-migrate-probe"),
+            DEFAULT_PORT,
+        ));
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("rv-netshare-migrate-probe"));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+pub fn run() {    // Bail out before any window or server is created so a second launch is a
+    // no-op that just surfaces the running instance.
+    if !single_instance::claim() {
+        return;
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(windows)]
+            spawn_show_watcher(app.handle().clone());
+
             // Stable app dir holds config.json + shares.json + sites.json; the
             // user can redirect only download history via the Settings panel.
             let default_dir = default_app_dir();
@@ -1262,6 +1521,8 @@ pub fn run() {
                     .unwrap()
                     .insert(session.id.clone(), session);
             }
+            // Older cards may hold sequential numbers: upgrade them to UUIDs.
+            ensure_card_numbers(&state);
             let restored_sites: Vec<SiteSession> = {
                 let sites = state.sites.lock().unwrap();
                 sites.values().cloned().collect()
@@ -1302,43 +1563,17 @@ pub fn run() {
                 let _ = win.set_title("RV NetShare");
             }
 
+            // Closing the window really quits: no tray icon, no background
+            // resident. Exit explicitly so the process dies even if any other
+            // window or worker thread is still alive.
             if let Some(win) = app.get_webview_window("main") {
-                let hide_window = win.clone();
+                let quit_handle = app.handle().clone();
                 win.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = hide_window.hide();
+                    if let tauri::WindowEvent::CloseRequested { .. } = event {
+                        quit_handle.exit(0);
                     }
                 });
             }
-
-            let show_item = MenuItemBuilder::with_id("show", "显示主界面").build(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "退出").build(app)?;
-            let menu = MenuBuilder::new(app)
-                .items(&[&show_item, &quit_item])
-                .build()?;
-            let icon = app.default_window_icon().cloned().ok_or("缺少应用图标")?;
-            let _tray = TrayIconBuilder::with_id("main")
-                .icon(icon)
-                .tooltip("RV NetShare")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => show_main_window(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main_window(tray.app_handle());
-                    }
-                })
-                .build(app)?;
 
             #[cfg(windows)]
             {

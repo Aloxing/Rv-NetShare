@@ -86,10 +86,11 @@ pub fn render_index(shares: &[ShareSession], receivers: &[ReceiveSession]) -> St
             };
             let size = fmt_size(share.total_bytes.max(share.size));
             body.push_str(&format!(
-                "<a class=\"card\" href=\"{href}\"><div class=\"card-top\"><div class=\"card-icon {icon_class}\">{icon}</div><div><div class=\"card-name\">{name}</div><div class=\"card-meta\"><span>{kind}</span><span>{size}</span></div></div></div><div class=\"card-open\">进入分享</div></a>",
+                "<a class=\"card\" href=\"{href}\" title=\"编号 {no}\"><div class=\"card-top\"><div class=\"card-icon {icon_class}\">{icon}</div><div><div class=\"card-name\">{name}</div><div class=\"card-uuid\">#{no}</div><div class=\"card-meta\"><span>{kind}</span><span>{size}</span></div></div></div><div class=\"card-open\">进入分享</div></a>",
                 href = href,
                 icon_class = icon_class,
                 icon = icon,
+                no = escape(&share.number),
                 name = escape(&share.name),
                 kind = kind_label,
                 size = size,
@@ -402,6 +403,7 @@ const CSS: &str = "
   .icon-folder { background:var(--surface-2); color:#b45309; }
   .icon-file { background:var(--accent-soft); color:#2563eb; }
   .card-name { font-weight:600; font-size:14.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card-uuid { margin-top:2px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:9.5px; line-height:1.45; color:var(--subtle); word-break:break-all; }
   .card-meta { display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:12px; margin-top:2px; }
   .card-open { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px 0; border-radius:9px; background:var(--accent-soft); color:var(--accent); font-size:12.5px; font-weight:600; margin-top:auto; }
   .card-open:hover { background:var(--accent); color:var(--accent-fg); }

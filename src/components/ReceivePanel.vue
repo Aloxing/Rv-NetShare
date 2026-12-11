@@ -194,14 +194,14 @@ onBeforeUnmount(() => {
       </div>
       <div class="flex items-center gap-2">
         <button
-          class="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-transparent px-3.5 text-[12.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)]"
+          class="rv-btn rv-btn-accent"
           @click="openCreate"
         >
           <Plus :size="14" />
           新建接收
         </button>
         <button
-          class="inline-flex h-9 items-center gap-2 rounded-lg px-3 text-[12.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] disabled:opacity-50"
+          class="rv-btn rv-btn-danger"
           :disabled="!state.receivers.length"
           @click="onClear"
         >
@@ -339,14 +339,14 @@ onBeforeUnmount(() => {
           <div class="flex justify-end gap-2 border-t border-[var(--color-border-soft)] pt-3">
             <button
               type="button"
-              class="inline-flex h-9 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-3.5 text-[12px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+              class="rv-btn rv-btn-secondary"
               @click="showCreate = false"
             >
               取消
             </button>
             <button
               type="button"
-              class="inline-flex h-9 items-center rounded-lg bg-[var(--color-accent)] px-4 text-[12px] font-medium text-[var(--color-accent-fg)] transition hover:bg-[var(--color-accent-hover)] disabled:opacity-50"
+              class="rv-btn rv-btn-primary"
               :disabled="!canCreate || submitting"
               @click="submitCreate"
             >

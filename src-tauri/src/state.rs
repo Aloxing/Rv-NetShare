@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShareSession {
     pub id: String,
+    /// Human-facing unique number: a random UUID v4 generated once when the
+    /// card is created. Appears on the card and in the access history.
+    #[serde(default, deserialize_with = "de_card_number")]
+    pub number: String,
     pub name: String,
     pub path: String,
     pub kind: ShareKind,
@@ -20,6 +24,41 @@ pub struct ShareSession {
     /// sum of all file sizes (only meaningful for folder shares)
     pub total_bytes: u64,
     pub created_at: i64,
+}
+
+/// Accepts both the current UUID string and the legacy integer counter, so
+/// `shares.json` / `sites.json` written by older builds still load.
+fn de_card_number<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct CardNumberVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for CardNumberVisitor {
+        type Value = String;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a UUID string or a legacy integer card number")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<String, E> {
+            Ok(v.to_string())
+        }
+
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<String, E> {
+            Ok(v)
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<String, E> {
+            Ok(v.to_string())
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<String, E> {
+            Ok(v.to_string())
+        }
+    }
+
+    deserializer.deserialize_any(CardNumberVisitor)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -32,6 +71,9 @@ pub enum ShareKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SiteSession {
     pub id: String,
+    /// Same UUID scheme as shares so a number identifies exactly one card.
+    #[serde(default, deserialize_with = "de_card_number")]
+    pub number: String,
     pub name: String,
     pub path: String,
     pub size: u64,

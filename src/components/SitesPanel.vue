@@ -3,6 +3,7 @@ import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue
 import { FolderPlus, Globe, Link2, Plus, Trash2, Upload } from '@lucide/vue';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
+  buildLoopbackUrl,
   buildSiteUrl,
   clearSites,
   createSite,
@@ -27,6 +28,11 @@ const urlFor = (site: SiteSession) =>
     state.initial?.local_ip ?? '127.0.0.1',
     site.port,
   );
+
+// Quick "open on this machine" address. Empty while the site has no bound
+// port yet, which keeps the button hidden instead of producing :0 links.
+const loopbackUrlFor = (site: SiteSession) =>
+  site.port ? buildLoopbackUrl(site.port) : '';
 
 const ngrokUrlFor = (site: SiteSession) => state.ngrokUrls['site:' + site.id];
 
@@ -141,7 +147,7 @@ onBeforeUnmount(() => {
         </div>
         <button
           type="submit"
-          class="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-transparent px-3.5 text-[12.5px] font-medium text-[var(--color-text)] transition hover:bg-[var(--color-bg-hover)] active:bg-[var(--color-bg-active)] disabled:opacity-50"
+          class="rv-btn rv-btn-secondary"
           :disabled="submitting || !pathInput.trim()"
         >
           <Plus :size="14" />
@@ -149,7 +155,7 @@ onBeforeUnmount(() => {
         </button>
       </form>
       <button
-        class="inline-flex h-9 items-center gap-2 rounded-lg px-3 text-[12.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] disabled:opacity-50"
+        class="rv-btn rv-btn-danger"
         :disabled="!state.sites.length"
         @click="stopAll"
       >
@@ -166,6 +172,7 @@ onBeforeUnmount(() => {
             :key="site.id"
             :share="site"
             :url="urlFor(site)"
+            :loopback-url="loopbackUrlFor(site)"
             :ngrok-url="ngrokUrlFor(site)"
             :selected="selectedId === site.id"
             :tunnel-busy="tunnelBusyId === site.id"

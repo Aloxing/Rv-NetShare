@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Copy, ExternalLink, File, Folder, FolderOpen, Globe, Link2, QrCode, Trash2, X } from '@lucide/vue';
+import { Copy, ExternalLink, File, Folder, FolderOpen, Globe, Link2, Monitor, QrCode, Trash2, X } from '@lucide/vue';
 import { toDataURL } from 'qrcode';
 import { openPath, pushToast } from '../composables/useAppState';
 import { formatBytes, formatTimestamp } from '../utils/format';
@@ -10,6 +10,8 @@ const props = defineProps<{
   share: ShareSession;
   url: string;
   ngrokUrl?: string;
+  /** Loopback (127.0.0.1) address used by the "open on this machine" button. */
+  loopbackUrl?: string;
   selected?: boolean;
   removeLabel?: string;
   tunnelBusy?: boolean;
@@ -22,6 +24,7 @@ const emit = defineEmits<{
 }>();
 
 const isFolder = computed(() => props.share.kind === 'folder');
+const localUrl = computed(() => props.loopbackUrl ?? '');
 const displayPath = computed(() =>
   props.share.path
     .replace(/^\\\\\?\\UNC\\/, '\\\\')
@@ -128,10 +131,8 @@ async function showInFolder(path: string) {
 
 <template>
   <div
-    class="group flex cursor-pointer flex-col gap-2 rounded-xl border bg-[var(--color-bg-elevated)] p-3 transition"
-    :class="selected
-      ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] ring-1 ring-[var(--color-accent)]/30'
-      : 'border-[var(--color-border)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-hover)]'"
+    class="rv-card group flex cursor-pointer flex-col gap-2.5 p-3"
+    :class="selected ? 'rv-card-selected' : 'rv-card-hover'"
     @click="emit('select')"
   >
     <div class="flex items-start gap-3">
@@ -144,17 +145,16 @@ async function showInFolder(path: string) {
       </div>
       <div class="min-w-0 flex-1">
         <div class="truncate text-[13.5px] font-semibold" :title="share.name">{{ share.name }}</div>
-        <div class="mt-1 flex items-center gap-2">
+        <div class="mt-1 flex flex-wrap items-center gap-2">
+          <span class="select-all break-all rounded-md bg-[var(--color-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-relaxed tabular-nums text-[var(--color-accent)]" :title="'卡片编号 ' + share.number">#{{ share.number }}</span>
           <span class="rounded-md bg-[var(--color-bg-panel)] px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-[var(--color-text-subtle)]">{{ formatBytes(share.total_bytes || share.size) }}</span>
           <span class="text-[10.5px] text-[var(--color-text-subtle)]">{{ formatTimestamp(share.created_at) }}</span>
         </div>
       </div>
       <div class="flex items-center gap-0.5 opacity-70 transition group-hover:opacity-100">
         <button
-          class="flex h-7 w-7 items-center justify-center rounded-md transition disabled:opacity-50"
-          :class="ngrokUrl
-            ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-fg)]'
-            : 'text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]'"
+          class="rv-icon-btn transition disabled:opacity-50"
+          :class="ngrokUrl ? 'rv-icon-btn-on' : ''"
           :title="ngrokUrl ? '关闭公网访问' : '开启公网访问'"
           :disabled="tunnelBusy"
           @click.stop="emit('toggle-tunnel')"
@@ -162,35 +162,43 @@ async function showInFolder(path: string) {
           <Globe :size="14" />
         </button>
         <button
-          class="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+          class="rv-icon-btn"
           title="二维码"
           @click.stop="openQrPreview"
         >
           <QrCode :size="14" />
         </button>
         <button
-          class="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+          class="rv-icon-btn"
           title="复制链接"
           @click.stop="copyLink(url)"
         >
           <Copy :size="14" />
         </button>
         <button
-          class="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+          class="rv-icon-btn"
           title="打开预览"
           @click.stop="openInBrowser(url)"
         >
           <ExternalLink :size="14" />
         </button>
         <button
-          class="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+          v-if="loopbackUrl"
+          class="rv-icon-btn"
+          title="本机打开 (127.0.0.1)"
+          @click.stop="openInBrowser(localUrl)"
+        >
+          <Monitor :size="14" />
+        </button>
+        <button
+          class="rv-icon-btn"
           title="定位文件"
           @click.stop="showInFolder(share.path)"
         >
           <FolderOpen :size="14" />
         </button>
         <button
-          class="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
+          class="rv-icon-btn rv-icon-btn-danger"
           :title="props.removeLabel || '停止分享'"
           @click.stop="emit('remove')"
         >
@@ -198,24 +206,48 @@ async function showInFolder(path: string) {
         </button>
       </div>
     </div>
-    <div class="flex items-center gap-2 rounded-lg bg-[var(--color-bg-panel)] px-3 py-1.5">
+    <div class="rv-soft-row">
       <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]" :title="displayPath">{{ displayPath }}</span>
     </div>
-    <div class="flex items-center gap-2 rounded-lg bg-[var(--color-bg-panel)] px-3 py-1.5">
+    <div class="rv-soft-row">
       <Link2 :size="12" class="shrink-0 text-[var(--color-text-subtle)]" />
       <span class="shrink-0 rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--color-text-muted)]">本地</span>
       <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]" :title="url">{{ url }}</span>
       <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--color-text-subtle)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+        class="rv-icon-btn rv-icon-btn-sm shrink-0 text-[var(--color-text-subtle)]"
         title="复制本地链接"
         @click.stop="copyLink(url)"
       >
         <Copy :size="12" />
       </button>
       <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--color-text-subtle)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+        class="rv-icon-btn rv-icon-btn-sm shrink-0 text-[var(--color-text-subtle)]"
         title="打开本地链接"
         @click.stop="openInBrowser(url)"
+      >
+        <ExternalLink :size="12" />
+      </button>
+    </div>
+    <div
+      v-if="loopbackUrl"
+      class="rv-soft-row rv-soft-row-clickable cursor-pointer"
+      title="在本机浏览器中打开 127.0.0.1 回环地址"
+      @click.stop="openInBrowser(localUrl)"
+    >
+      <Monitor :size="12" class="shrink-0 text-[var(--color-text-subtle)]" />
+      <span class="shrink-0 rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--color-text-muted)]">本机</span>
+      <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]" :title="localUrl">{{ localUrl }}</span>
+      <button
+        class="rv-icon-btn rv-icon-btn-sm shrink-0 text-[var(--color-text-subtle)]"
+        title="复制本机链接"
+        @click.stop="copyLink(localUrl)"
+      >
+        <Copy :size="12" />
+      </button>
+      <button
+        class="rv-icon-btn rv-icon-btn-sm shrink-0 text-[var(--color-text-subtle)]"
+        title="在本机浏览器打开"
+        @click.stop="openInBrowser(localUrl)"
       >
         <ExternalLink :size="12" />
       </button>
@@ -225,14 +257,14 @@ async function showInFolder(path: string) {
       <span class="shrink-0 rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--color-accent)]">公网</span>
       <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-text)]" :title="ngrokUrl">{{ ngrokUrl }}</span>
       <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--color-text-subtle)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+        class="rv-icon-btn rv-icon-btn-sm shrink-0 text-[var(--color-text-subtle)]"
         title="复制公网链接"
         @click.stop="copyLink(ngrokUrl)"
       >
         <Copy :size="12" />
       </button>
       <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--color-text-subtle)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+        class="rv-icon-btn rv-icon-btn-sm shrink-0 text-[var(--color-text-subtle)]"
         title="打开公网链接"
         @click.stop="openInBrowser(ngrokUrl)"
       >
@@ -257,7 +289,7 @@ async function showInFolder(path: string) {
             二维码
           </div>
           <button
-            class="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+            class="rv-icon-btn"
             title="关闭"
             @click="closeQrPreview"
           >
@@ -297,7 +329,7 @@ async function showInFolder(path: string) {
           <div class="mt-3 flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-panel)] px-3 py-2">
             <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]" :title="qrUrl">{{ qrUrl }}</span>
             <button
-              class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--color-text-subtle)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+              class="rv-icon-btn rv-icon-btn-sm shrink-0 text-[var(--color-text-subtle)]"
               title="复制链接"
               @click="copyLink(qrUrl)"
             >

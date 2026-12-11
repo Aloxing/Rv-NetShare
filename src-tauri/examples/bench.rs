@@ -22,6 +22,7 @@ fn main() {
 
     let session = ShareSession {
         id: "bench0001".to_string(),
+        number: "1".to_string(),
         name: file.file_name().and_then(|s| s.to_str()).unwrap_or("bench").to_string(),
         path: file.to_string_lossy().into_owned(),
         kind: ShareKind::File,

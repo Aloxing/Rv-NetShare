@@ -235,7 +235,7 @@ async function onRefreshIp() {
 
     <div class="flex flex-1 flex-col overflow-hidden p-4">
       <div class="flex h-full w-full flex-col">
-        <div class="mb-3 flex h-11 shrink-0 items-center gap-1 overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-1 shadow-[var(--shadow-card)]">
+        <div class="rv-card mb-3 flex h-11 shrink-0 items-center gap-1 overflow-x-auto p-1">
           <button
             v-for="section in sectionItems"
             :key="section.key"
@@ -250,7 +250,7 @@ async function onRefreshIp() {
           </button>
         </div>
 
-        <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] shadow-[var(--shadow-card)]">
+        <div class="rv-card flex min-h-0 flex-1 flex-col overflow-hidden">
           <!-- 身份 -->
           <section v-show="activeSection === 'identity'" class="flex min-h-0 flex-1 flex-col overflow-auto p-4">
             <div class="mb-3 flex h-7 items-center justify-between">
@@ -261,7 +261,7 @@ async function onRefreshIp() {
                 <span class="text-[12.5px] font-semibold">身份</span>
               </div>
               <button
-                class="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)] disabled:opacity-60"
+                class="rv-btn rv-btn-sm rv-btn-secondary"
                 title="刷新 IP"
                 :disabled="refreshingIp"
                 @click="onRefreshIp"
@@ -316,7 +316,7 @@ async function onRefreshIp() {
                 class="rv-input h-9 min-w-0 flex-1 font-mono text-[11.5px]"
                 :disabled="submittingDir"
               />
-              <button type="button" class="inline-flex h-9 shrink-0 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-3 text-[11.5px] text-[var(--color-text)] transition hover:bg-[var(--color-bg-hover)]" @click="pickFolder">浏览</button>
+              <button type="button" class="rv-btn rv-btn-secondary shrink-0" @click="pickFolder">浏览</button>
               <button type="submit" class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3.5 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50" :disabled="submittingDir || !saveDirInput.trim()">应用</button>
             </form>
 
@@ -351,7 +351,7 @@ async function onRefreshIp() {
                 <span class="text-[12.5px] font-semibold">端口</span>
               </div>
               <button
-                class="inline-flex h-7 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)] disabled:opacity-50"
+                class="rv-btn rv-btn-sm rv-btn-secondary"
                 type="button"
                 :disabled="submittingSharePort || submittingSitePort || submittingFastPort"
                 @click="resetPorts"
@@ -378,7 +378,7 @@ async function onRefreshIp() {
                   />
                   <button
                     type="submit"
-                    class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50"
+                    class="rv-btn rv-btn-accent shrink-0"
                     :disabled="submittingSharePort"
                   >
                     应用
@@ -403,7 +403,7 @@ async function onRefreshIp() {
                   />
                   <button
                     type="submit"
-                    class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50"
+                    class="rv-btn rv-btn-accent shrink-0"
                     :disabled="submittingSitePort"
                   >
                     应用
@@ -429,7 +429,7 @@ async function onRefreshIp() {
                   />
                   <button
                     type="submit"
-                    class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50"
+                    class="rv-btn rv-btn-accent shrink-0"
                     :disabled="submittingFastPort"
                   >
                     应用
@@ -468,7 +468,7 @@ async function onRefreshIp() {
                 />
                 <button
                   type="submit"
-                  class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50"
+                  class="rv-btn rv-btn-accent shrink-0"
                   :disabled="savingReceivePassword"
                 >
                   保存
@@ -490,7 +490,7 @@ async function onRefreshIp() {
                 <span class="text-[11.5px] font-medium leading-none text-[var(--color-text-muted)]">ngrok Authtoken</span>
                 <div class="flex h-6 items-center gap-2">
                   <button
-                    class="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px] font-medium leading-none text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)]"
+                    class="rv-btn rv-btn-xs rv-btn-accent"
                     type="button"
                     @click="openNgrokSite"
                   >
@@ -516,7 +516,7 @@ async function onRefreshIp() {
                 />
                 <button
                   type="submit"
-                  class="inline-flex h-9 shrink-0 items-center rounded-lg bg-transparent px-3 text-[11.5px] font-medium text-[var(--color-accent)] transition hover:bg-[var(--color-accent-soft)] hover:text-[var(--color-accent-hover)] disabled:opacity-50"
+                  class="rv-btn rv-btn-accent shrink-0"
                   :disabled="applyingToken"
                 >
                   保存
@@ -574,7 +574,7 @@ async function onRefreshIp() {
             </div>
             <div class="flex min-h-0 flex-1 flex-col gap-1.5">
               <div class="rounded-lg bg-[var(--color-bg-panel)] p-3 text-[12px] leading-relaxed text-[var(--color-text-muted)]">
-                RV NetShare 是局域网文件分享与接收工具：支持浏览器分享、静态站点、网页接收、ngrok 公网穿透、QUIC 高速直连、记录分类与分页，并支持关闭窗口后驻留系统托盘。
+                RV NetShare 是局域网文件分享与接收工具：支持浏览器分享、静态站点、网页接收、ngrok 公网穿透、QUIC 高速直连、记录分类与分页；关闭窗口即完全退出，同一时间只允许运行一个实例。
               </div>
               <div class="flex items-center justify-between gap-3 rounded-lg bg-[var(--color-bg-panel)] px-3 py-2 text-[12px]">
                 <span class="text-[var(--color-text-muted)]">版本</span>

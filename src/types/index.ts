@@ -5,6 +5,8 @@ export type ShareKind = 'file' | 'folder';
 
 export interface ShareSession {
   id: string;
+  /** Human-facing unique card number (UUID v4), shown on the card and in history. */
+  number: string;
   name: string;
   path: string;
   kind: ShareKind;

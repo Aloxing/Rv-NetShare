@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import {
-  CalendarDays,
   Check,
+  ChevronDown,
   Clock3,
   Download,
   Globe,
@@ -22,15 +22,15 @@ import FilterSelect from './FilterSelect.vue';
 const state = useAppState();
 
 type RecordKind = 'share' | 'site' | 'receive' | 'fast' | 'unknown';
-type GroupMode = 'peer' | 'resource' | 'date';
 
 const keyword = ref('');
 const kindFilter = ref<RecordKind | 'all'>('all');
 const statusFilter = ref<'all' | 'success' | 'failed'>('all');
 const timeFilter = ref<'all' | 'today' | '7d' | '30d'>('all');
-const groupMode = ref<GroupMode>('peer');
-const PAGE_SIZE = 50;
+const CARD_PAGE_SIZE = 20;
 const currentPage = ref(1);
+/** Keys of the resource cards whose visitor list is expanded. */
+const openCards = ref<string[]>([]);
 
 const kindOptions = [
   { value: 'all' as const, label: '全部类型' },
@@ -51,11 +51,6 @@ const timeOptions = [
   { value: '7d' as const, label: '近 7 天' },
   { value: '30d' as const, label: '近 30 天' },
 ];
-const groupOptions = [
-  { value: 'peer' as const, label: '按对端' },
-  { value: 'resource' as const, label: '按资源' },
-  { value: 'date' as const, label: '按日期' },
-];
 
 function recordKind(item: AccessRecord): RecordKind {
   if (item.kind === 'fast') return 'fast';
@@ -67,7 +62,15 @@ function recordKind(item: AccessRecord): RecordKind {
   return share ? 'share' : 'unknown';
 }
 
-function resourceLabel(item: AccessRecord) {
+/** UUID number of the resource this record belongs to ('' when it is gone). */
+function cardNumber(item: AccessRecord): string {
+  const site = state.sites.find((site) => site.id === item.share_id);
+  if (site) return site.number;
+  const share = state.shares.find((share) => share.id === item.share_id);
+  return share ? share.number : '';
+}
+
+function resourceName(item: AccessRecord): string {
   const site = state.sites.find((site) => site.id === item.share_id);
   if (site) return site.name;
   const share = state.shares.find((share) => share.id === item.share_id);
@@ -87,19 +90,19 @@ function kindClass(kind: RecordKind) {
   return 'bg-[var(--color-bg-hover)] text-[var(--color-text-muted)]';
 }
 
+function iconFor(kind: RecordKind) {
+  if (kind === 'share') return Network;
+  if (kind === 'site') return Globe;
+  if (kind === 'receive') return Inbox;
+  if (kind === 'fast') return Zap;
+  return Clock3;
+}
+
 function dateKey(ts: number) {
   const d = new Date(ts * 1000);
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
   return `${d.getFullYear()}-${mm}-${dd}`;
-}
-
-function dateLabel(ts: number) {
-  const now = Date.now() / 1000;
-  const key = dateKey(ts);
-  if (key === dateKey(now)) return '今天';
-  if (key === dateKey(now - 86400)) return '昨天';
-  return key;
 }
 
 function isToday(ts: number) {
@@ -116,21 +119,72 @@ const filtered = computed(() => {
     if (timeFilter.value === '7d' && item.timestamp < now - 7 * 86400) return false;
     if (timeFilter.value === '30d' && item.timestamp < now - 30 * 86400) return false;
     if (!q) return true;
-    const haystack = [item.share_name, item.path, item.peer, item.user_agent ?? ''];
+    const haystack = [
+      item.share_name,
+      resourceName(item),
+      item.path,
+      item.peer,
+      item.user_agent ?? '',
+      cardNumber(item),
+      '#' + cardNumber(item),
+    ];
     return haystack.some((value) => value.toLowerCase().includes(q));
   });
 });
 
-const pagedItems = computed(() =>
-  filtered.value.slice(
-    (currentPage.value - 1) * PAGE_SIZE,
-    currentPage.value * PAGE_SIZE,
+interface ResourceCard {
+  key: string;
+  kind: RecordKind;
+  number: string;
+  name: string;
+  count: number;
+  bytes: number;
+  peers: number;
+  lastTs: number;
+  items: AccessRecord[];
+}
+
+/** One card per resource: no new card for every single access. */
+const cards = computed<ResourceCard[]>(() => {
+  const byKey = new Map<string, ResourceCard>();
+  for (const item of filtered.value) {
+    const key = item.share_id || item.id;
+    let card = byKey.get(key);
+    if (!card) {
+      const kind = recordKind(item);
+      card = {
+        key,
+        kind,
+        number: cardNumber(item),
+        name: resourceName(item),
+        count: 0,
+        bytes: 0,
+        peers: 0,
+        lastTs: 0,
+        items: [],
+      };
+      byKey.set(key, card);
+    }
+    card.count += 1;
+    card.bytes += item.bytes;
+    card.lastTs = Math.max(card.lastTs, item.timestamp);
+    card.items.push(item);
+  }
+  for (const card of byKey.values()) {
+    card.peers = new Set(card.items.map((item) => item.peer || '未知')).size;
+    card.items.sort((a, b) => b.timestamp - a.timestamp);
+  }
+  return [...byKey.values()].sort((a, b) => b.lastTs - a.lastTs);
+});
+
+const pagedCards = computed(() =>
+  cards.value.slice(
+    (currentPage.value - 1) * CARD_PAGE_SIZE,
+    currentPage.value * CARD_PAGE_SIZE,
   ),
 );
 
-function pageCount(total: number) {
-  return Math.max(1, Math.ceil(total / PAGE_SIZE));
-}
+const pageCount = computed(() => Math.max(1, Math.ceil(cards.value.length / CARD_PAGE_SIZE)));
 
 const filteredBytes = computed(() =>
   filtered.value.reduce((sum, item) => sum + item.bytes, 0),
@@ -152,9 +206,31 @@ const hasFilters = computed(
     timeFilter.value !== 'all',
 );
 
-const currentKindLabel = computed(() =>
-  kindFilter.value === 'all' ? '全部主题' : kindLabel(kindFilter.value),
+watch([keyword, kindFilter, statusFilter, timeFilter], () => {
+  currentPage.value = 1;
+});
+
+watch(cards, () => {
+  if (currentPage.value > pageCount.value) currentPage.value = pageCount.value;
+});
+
+function isOpen(key: string) {
+  return openCards.value.includes(key);
+}
+
+function toggleCard(key: string) {
+  openCards.value = isOpen(key)
+    ? openCards.value.filter((item) => item !== key)
+    : [...openCards.value, key];
+}
+
+const allOpen = computed(
+  () => cards.value.length > 0 && cards.value.every((card) => isOpen(card.key)),
 );
+
+function toggleAll() {
+  openCards.value = allOpen.value ? [] : cards.value.map((card) => card.key);
+}
 
 function resetFilters() {
   keyword.value = '';
@@ -163,60 +239,9 @@ function resetFilters() {
   timeFilter.value = 'all';
 }
 
-interface HistoryGroup {
-  key: string;
-  label: string;
-  kind?: RecordKind;
-  items: AccessRecord[];
-}
-
-const groups = computed<HistoryGroup[]>(() => {
-  const byKey = new Map<string, HistoryGroup>();
-  for (const item of pagedItems.value) {
-    let key: string;
-    let label: string;
-    let kind: RecordKind | undefined;
-    if (groupMode.value === 'resource') {
-      key = 'resource:' + item.share_id;
-      label = resourceLabel(item);
-      kind = recordKind(item);
-    } else if (groupMode.value === 'date') {
-      key = 'date:' + dateKey(item.timestamp);
-      label = dateLabel(item.timestamp);
-    } else {
-      key = 'peer:' + (item.peer || '未知');
-      label = item.peer || '未知';
-    }
-    const group = byKey.get(key);
-    if (group) {
-      group.items.push(item);
-    } else {
-      byKey.set(key, { key, label, kind, items: [item] });
-    }
-  }
-  const list = [...byKey.values()];
-  list.sort((a, b) => {
-    if (groupMode.value === 'date') return b.key.localeCompare(a.key);
-    return b.items[0].timestamp - a.items[0].timestamp;
-  });
-  return list;
-});
-
-watch([keyword, kindFilter, statusFilter, timeFilter], () => {
-  currentPage.value = 1;
-});
-
-watch(() => filtered.value.length, () => {
-  const max = pageCount(filtered.value.length);
-  if (currentPage.value > max) currentPage.value = max;
-});
-
-function groupBytes(items: AccessRecord[]) {
-  return items.reduce((sum, item) => sum + item.bytes, 0);
-}
-
 async function onClear() {
   if (!confirm('确定清空所有下载记录？此操作不可撤销。')) return;
+  openCards.value = [];
   await clearHistory();
 }
 
@@ -231,11 +256,11 @@ async function onRemove(item: AccessRecord) {
       <div class="flex items-center gap-2.5">
         <Clock3 :size="15" class="text-[var(--color-icon-accent)]" />
         <span class="text-[13px] font-semibold">记录</span>
-        <span class="rounded-full bg-[var(--color-bg-hover)] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--color-text-muted)]">{{ state.history.length }}</span>
-        <span v-if="kindFilter !== 'all'" class="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--color-accent)]">主题：{{ currentKindLabel }}</span>
+        <span class="rounded-full bg-[var(--color-bg-hover)] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--color-text-muted)]" title="访问次数">{{ state.history.length }} 次</span>
+        <span class="rounded-full bg-[var(--color-bg-hover)] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--color-text-muted)]" title="资源卡片数">{{ cards.length }} 张卡片</span>
       </div>
       <button
-        class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-transparent px-3 text-[12px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] disabled:opacity-50"
+        class="rv-btn rv-btn-sm rv-btn-danger"
         :disabled="!state.history.length"
         @click="onClear"
       >
@@ -247,7 +272,7 @@ async function onRemove(item: AccessRecord) {
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--color-border-soft)] px-5 py-2.5">
       <div class="rv-input-wrap h-8 min-w-[180px] max-w-[420px] flex-1">
         <Search :size="13" class="shrink-0 text-[var(--color-text-subtle)]" />
-        <input v-model="keyword" type="text" placeholder="搜索资源、对端或路径" class="rv-input text-[12px]" />
+        <input v-model="keyword" type="text" placeholder="搜索编号、资源、对端或路径" class="rv-input text-[12px]" />
         <button
           v-if="keyword"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-subtle)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
@@ -260,10 +285,16 @@ async function onRemove(item: AccessRecord) {
       <FilterSelect v-model="kindFilter" :options="kindOptions" />
       <FilterSelect v-model="statusFilter" :options="statusOptions" />
       <FilterSelect v-model="timeFilter" :options="timeOptions" />
-      <FilterSelect v-model="groupMode" :options="groupOptions" />
+      <button
+        v-if="cards.length"
+        class="rv-btn rv-btn-sm rv-btn-secondary"
+        @click="toggleAll"
+      >
+        {{ allOpen ? '收起全部' : '展开全部' }}
+      </button>
       <button
         v-if="hasFilters"
-        class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
+        class="rv-btn rv-btn-sm rv-btn-secondary"
         @click="resetFilters"
       >
         <X :size="12" />
@@ -273,8 +304,13 @@ async function onRemove(item: AccessRecord) {
 
     <div class="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b border-[var(--color-border-soft)] px-5 py-2 text-[11px] text-[var(--color-text-muted)]">
       <span class="flex items-center gap-1.5">
+        <Network :size="12" class="text-[var(--color-icon-accent)]" />
+        资源
+        <b class="font-mono tabular-nums text-[var(--color-text)]">{{ cards.length }}</b>
+      </span>
+      <span class="flex items-center gap-1.5">
         <Clock3 :size="12" class="text-[var(--color-icon-accent)]" />
-        记录
+        访问
         <b class="font-mono tabular-nums text-[var(--color-text)]">{{ filtered.length }}</b>
         <template v-if="filtered.length !== state.history.length">
           <span class="text-[var(--color-text-subtle)]">/ {{ state.history.length }}</span>
@@ -298,115 +334,142 @@ async function onRemove(item: AccessRecord) {
     </div>
 
     <div class="flex-1 overflow-auto p-5">
-      <div class="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)] shadow-[var(--shadow-card)]">
-        <table class="w-full table-fixed text-[12.5px]">
-          <colgroup>
-            <col class="w-[34%]" />
-            <col class="w-[17%]" />
-            <col class="w-[10%]" />
-            <col class="w-[10%]" />
-            <col class="w-[14%]" />
-            <col class="w-[15%]" />
-          </colgroup>
-          <thead>
-            <tr class="bg-[var(--color-bg-panel)] text-[10.5px] uppercase tracking-[0.1em] text-[var(--color-text-subtle)]">
-              <th class="px-4 py-2.5 text-left font-medium">资源</th>
-              <th class="px-4 py-2.5 text-left font-medium">对端</th>
-              <th class="px-4 py-2.5 text-right font-medium">大小</th>
-              <th class="px-4 py-2.5 text-left font-medium">状态</th>
-              <th class="px-4 py-2.5 text-left font-medium">时间</th>
-              <th class="px-4 py-2.5 text-right font-medium">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template v-for="group in groups" :key="group.key">
-              <tr class="border-t border-[var(--color-border-soft)] bg-[var(--color-bg-panel)]">
-                <td colspan="6" class="px-4 py-2">
-                  <div class="flex items-center gap-2">
-                    <Network v-if="groupMode === 'peer'" :size="13" class="shrink-0 text-[var(--color-icon-accent)]" />
-                    <Network v-else-if="group.kind === 'share'" :size="13" class="shrink-0 text-[var(--color-icon-accent)]" />
-                    <Globe v-else-if="group.kind === 'site'" :size="13" class="shrink-0 text-[var(--color-icon-accent)]" />
-                    <Inbox v-else-if="group.kind === 'receive'" :size="13" class="shrink-0 text-[var(--color-success)]" />
-                    <Zap v-else-if="group.kind === 'fast'" :size="13" class="shrink-0 text-[var(--color-success)]" />
-                    <CalendarDays v-else-if="groupMode === 'date'" :size="13" class="shrink-0 text-[var(--color-icon-accent)]" />
-                    <Network v-else :size="13" class="shrink-0 text-[var(--color-text-subtle)]" />
-                    <span class="truncate font-mono text-[11.5px] font-semibold" :title="group.label">{{ group.label }}</span>
-                    <span v-if="group.kind" class="shrink-0 rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold" :class="kindClass(group.kind)">{{ kindLabel(group.kind) }}</span>
-                    <span class="shrink-0 rounded-full bg-[var(--color-bg-hover)] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-text-muted)]">{{ group.items.length }}</span>
-                    <span class="shrink-0 text-[10.5px] text-[var(--color-text-subtle)]">共 {{ formatBytes(groupBytes(group.items)) }}</span>
-                  </div>
-                </td>
-              </tr>
-              <tr
-                v-for="item in group.items"
-                :key="item.id"
-                class="border-t border-[var(--color-border-soft)] transition-colors hover:bg-[var(--color-bg-hover)]"
-              >
-                <td class="px-4 py-3 align-middle">
-                  <div class="flex min-w-0 items-center gap-2">
-                    <span class="shrink-0 rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold" :class="kindClass(recordKind(item))">{{ kindLabel(recordKind(item)) }}</span>
-                    <div class="min-w-0">
-                      <div class="truncate font-medium" :title="item.share_name">{{ item.share_name }}</div>
-                      <div v-if="item.user_agent" class="truncate font-mono text-[10.5px] text-[var(--color-text-subtle)]" :title="item.user_agent">{{ item.user_agent }}</div>
-                    </div>
-                  </div>
-                </td>
-                <td class="px-4 py-3 align-middle font-mono text-[11px] text-[var(--color-text-muted)]" :title="item.peer">{{ item.peer }}</td>
-                <td class="px-4 py-3 text-right align-middle font-mono text-[11.5px] tabular-nums">{{ formatBytes(item.bytes) }}</td>
-                <td class="px-4 py-3 align-middle">
-                  <span
-                    class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium"
-                    :class="item.status === 'success' ? 'bg-[var(--color-success-soft)] text-[var(--color-success)]' : 'bg-[var(--color-danger-soft)] text-[var(--color-danger)]'"
-                  >
-                    <span class="h-1 w-1 rounded-full" :class="item.status === 'success' ? 'bg-[var(--color-success)]' : 'bg-[var(--color-danger)]'"></span>
-                    {{ item.status === 'success' ? '成功' : '失败' }}
-                  </span>
-                </td>
-                <td class="px-4 py-3 align-middle font-mono text-[11px] text-[var(--color-text-muted)]">{{ formatTimestamp(item.timestamp) }}</td>
-                <td class="px-4 py-3 text-right align-middle">
-                  <button
-                    class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
-                    title="删除记录"
-                    @click="onRemove(item)"
-                  >
-                    <Trash2 :size="13" />
-                  </button>
-                </td>
-              </tr>
-            </template>
-            <tr v-if="!state.history.length">
-              <td colspan="6" class="px-4 py-20 text-center text-[12.5px] text-[var(--color-text-subtle)]">暂无下载记录</td>
-            </tr>
-            <tr v-else-if="!groups.length">
-              <td colspan="6" class="px-4 py-16 text-center">
-                <div class="text-[12.5px] text-[var(--color-text-subtle)]">没有符合条件的记录</div>
-                <button
-                  v-if="hasFilters"
-                  class="mt-2 inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text)]"
-                  @click="resetFilters"
+      <div v-if="pagedCards.length" class="flex flex-col gap-2">
+        <div
+          v-for="card in pagedCards"
+          :key="card.key"
+          class="rv-card overflow-hidden"
+        >
+          <button
+            class="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--color-bg-hover)]"
+            :title="isOpen(card.key) ? '收起访问者' : '展开访问者'"
+            @click="toggleCard(card.key)"
+          >
+            <span
+              v-if="card.number"
+              class="shrink-0 select-all break-all rounded-md bg-[var(--color-accent-soft)] px-2 py-1 font-mono text-[10px] font-semibold leading-relaxed tabular-nums text-[var(--color-accent)]"
+            :title="card.number"
+            >#{{ card.number }}</span>
+            <span
+              class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+              :class="kindClass(card.kind)"
+            >
+              <component :is="iconFor(card.kind)" :size="14" />
+            </span>
+
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="truncate text-[12.5px] font-semibold" :title="card.name">{{ card.name }}</span>
+                <span class="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold" :class="kindClass(card.kind)">{{ kindLabel(card.kind) }}</span>
+              </div>
+              <div class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] text-[var(--color-text-subtle)]">
+                <span>访问 <b class="font-mono tabular-nums text-[var(--color-text)]">{{ card.count }}</b> 次</span>
+                <span>·</span>
+                <span>对端 <b class="font-mono tabular-nums text-[var(--color-text)]">{{ card.peers }}</b> 个</span>
+                <span>·</span>
+                <span>共 <b class="font-mono tabular-nums text-[var(--color-text)]">{{ formatBytes(card.bytes) }}</b></span>
+              </div>
+            </div>
+
+            <div class="shrink-0 text-right">
+              <div class="text-[9.5px] text-[var(--color-text-subtle)]">最近访问</div>
+              <div class="font-mono text-[10.5px] text-[var(--color-text-muted)]">{{ formatTimestamp(card.lastTs) }}</div>
+            </div>
+            <ChevronDown
+              :size="15"
+              class="shrink-0 text-[var(--color-text-subtle)] transition-transform"
+              :class="isOpen(card.key) ? 'rotate-180' : ''"
+            />
+          </button>
+
+          <div v-if="isOpen(card.key)" class="border-t border-[var(--color-border-soft)] bg-[var(--color-bg-panel)]">
+            <table class="w-full table-fixed text-[11.5px]">
+              <colgroup>
+                <col class="w-[22%]" />
+                <col class="w-[30%]" />
+                <col class="w-[12%]" />
+                <col class="w-[11%]" />
+                <col class="w-[21%]" />
+                <col class="w-[4%]" />
+              </colgroup>
+              <thead>
+                <tr class="text-[10px] uppercase tracking-[0.08em] text-[var(--color-text-subtle)]">
+                  <th class="px-4 py-1.5 text-left font-medium">访问者</th>
+                  <th class="px-4 py-1.5 text-left font-medium">文件 / 资源</th>
+                  <th class="px-4 py-1.5 text-right font-medium">大小</th>
+                  <th class="px-4 py-1.5 text-left font-medium">状态</th>
+                  <th class="px-4 py-1.5 text-left font-medium">时间</th>
+                  <th class="px-4 py-1.5"></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="item in card.items"
+                  :key="item.id"
+                  class="border-t border-[var(--color-border-soft)] transition-colors hover:bg-[var(--color-bg-hover)]"
                 >
-                  <X :size="12" />
-                  清除筛选
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                  <td class="px-4 py-2 align-middle font-mono text-[10.5px] text-[var(--color-text-muted)]" :title="item.user_agent || '未知设备'">
+                    {{ item.peer || '未知' }}
+                  </td>
+                  <td class="px-4 py-2 align-middle">
+                    <div class="truncate" :title="item.path">{{ item.share_name }}</div>
+                    <div v-if="item.user_agent" class="truncate font-mono text-[9.5px] text-[var(--color-text-subtle)]" :title="item.user_agent">{{ item.user_agent }}</div>
+                  </td>
+                  <td class="px-4 py-2 text-right align-middle font-mono tabular-nums">{{ formatBytes(item.bytes) }}</td>
+                  <td class="px-4 py-2 align-middle">
+                    <span
+                      class="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                      :class="item.status === 'success' ? 'bg-[var(--color-success-soft)] text-[var(--color-success)]' : 'bg-[var(--color-danger-soft)] text-[var(--color-danger)]'"
+                    >
+                      {{ item.status === 'success' ? '成功' : '失败' }}
+                    </span>
+                  </td>
+                  <td class="px-4 py-2 align-middle font-mono text-[10.5px] text-[var(--color-text-muted)]">{{ formatTimestamp(item.timestamp) }}</td>
+                  <td class="px-2 py-2 text-right align-middle">
+                    <button
+                      class="rv-icon-btn rv-icon-btn-sm rv-icon-btn-danger"
+                      title="删除这条访问"
+                      @click.stop="onRemove(item)"
+                    >
+                      <Trash2 :size="12" />
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
-      <div v-if="filtered.length" class="mt-3 flex items-center justify-between text-[11.5px] text-[var(--color-text-muted)]">
-        <span>共 {{ filtered.length }} 条记录</span>
+
+      <div v-else class="flex flex-col items-center justify-center py-24 text-center">
+        <div class="flex h-14 w-14 items-center justify-center rounded-2xl border border-dashed border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)] text-[var(--color-text-subtle)]">
+          <Clock3 :size="22" />
+        </div>
+        <div class="mt-4 text-[13px] font-semibold">{{ state.history.length ? '没有符合条件的记录' : '暂无访问记录' }}</div>
+        <button
+          v-if="hasFilters"
+          class="mt-3 rv-btn rv-btn-sm rv-btn-secondary"
+          @click="resetFilters"
+        >
+          <X :size="12" />
+          清除筛选
+        </button>
+      </div>
+
+      <div v-if="cards.length > CARD_PAGE_SIZE || currentPage > 1" class="mt-3 flex items-center justify-between text-[11.5px] text-[var(--color-text-muted)]">
+        <span>共 {{ cards.length }} 张卡片 · 每张记录多次访问</span>
         <div class="flex items-center gap-2">
           <button
-            class="inline-flex h-7 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11px] transition hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
+            class="rv-btn rv-btn-sm rv-btn-secondary"
             :disabled="currentPage <= 1"
             @click="currentPage--"
           >
             上一页
           </button>
-          <span class="tabular-nums">{{ currentPage }} / {{ pageCount(filtered.length) }}</span>
+          <span class="tabular-nums">{{ currentPage }} / {{ pageCount }}</span>
           <button
-            class="inline-flex h-7 items-center rounded-lg border border-[var(--color-border)] bg-transparent px-2.5 text-[11px] transition hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
-            :disabled="currentPage >= pageCount(filtered.length)"
+            class="rv-btn rv-btn-sm rv-btn-secondary"
+            :disabled="currentPage >= pageCount"
             @click="currentPage++"
           >
             下一页

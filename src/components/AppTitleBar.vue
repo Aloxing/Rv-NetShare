@@ -70,7 +70,7 @@ function startDrag() { void appWindow.startDragging(); }
         </button>
         <button
           class="flex w-11 items-center justify-center text-[var(--color-text-muted)] transition hover:bg-[var(--color-danger)] hover:text-[var(--color-accent-fg)]"
-          title="关闭到托盘"
+          title="关闭软件"
           @click.stop="closeWindow"
         >
           <X :size="15" />

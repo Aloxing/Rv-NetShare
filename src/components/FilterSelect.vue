@@ -99,7 +99,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.5rem;
   border: 1px solid var(--color-border);
-  border-radius: 0.5rem;
+  border-radius: 7px;
   background-color: var(--color-bg-panel);
   color: var(--color-text);
   padding: 0 0.65rem;
@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
   max-height: 16rem;
   overflow-y: auto;
   border: 1px solid var(--color-border);
-  border-radius: 0.6rem;
+  border-radius: 7px;
   background-color: var(--color-bg-elevated);
   padding: 0.25rem;
   box-shadow: var(--shadow-popup);
@@ -139,7 +139,7 @@ onBeforeUnmount(() => {
   height: 2rem;
   align-items: center;
   gap: 0.5rem;
-  border-radius: 0.4rem;
+  border-radius: 7px;
   padding: 0 0.5rem;
   font-size: 11.5px;
   color: var(--color-text-muted);
@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
 
 .rv-filter-count {
   flex-shrink: 0;
-  border-radius: 0.35rem;
+  border-radius: 7px;
   background-color: var(--color-bg-hover);
   padding: 0.1rem 0.4rem;
   font-size: 10px;

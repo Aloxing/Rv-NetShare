@@ -67,7 +67,7 @@ const activePanel = computed(() => {
 </script>
 
 <template>
-  <div class="fixed inset-0 flex flex-col overflow-hidden rounded-2xl bg-[var(--color-bg)] text-[var(--color-text)]">
+  <div class="fixed inset-0 flex flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)]">
     <AppTitleBar />
     <AppNavBar :active="activeTab" @change="(t) => activeTab = t" />
 

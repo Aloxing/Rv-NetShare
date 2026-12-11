@@ -522,6 +522,16 @@ export function buildSiteUrl(localIp: string, port: number, suffix = '') {
   return suffix ? base + suffix : base;
 }
 
+/**
+ * Loopback URL for opening a site in the local machine's browser.
+ * Unlike the LAN URL (which depends on the detected interface IP, firewall
+ * rules and VPN routing), 127.0.0.1 always reaches the embedded server.
+ */
+export function buildLoopbackUrl(port: number, suffix = '') {
+  const base = 'http://127.0.0.1:' + port + '/';
+  return suffix ? base + suffix : base;
+}
+
 export function buildReceiveUrl(localIp: string, port: number, id: string) {
   return 'http://' + localIp + ':' + port + '/r/' + id;
 }
